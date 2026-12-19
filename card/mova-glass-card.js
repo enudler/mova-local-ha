@@ -137,6 +137,12 @@ svg.g{width:20px;height:20px;flex:none;fill:currentColor}
   background:linear-gradient(180deg,rgba(196,204,212,.5),rgba(226,231,236,.34));
   box-shadow:inset 0 calc(var(--mw,336px)*.008) calc(var(--mw,336px)*.02) rgba(30,36,50,.32),0 0 0 1px rgba(255,255,255,.7)}
 .tank.dirty{left:16%}.tank.clean{left:53.5%}
+/* plumbed station: no water tanks to show */
+.tank.dirty,.tank.clean{display:none}
+/* X50 dock has no tank windows: detergent and dust bag are plain status chips on the silver band */
+.tank.det,.tank.bag{background:none!important;box-shadow:none!important;overflow:visible}
+.tank.det::after,.tank.bag::after,.tank.det i:not(.ts),.tank.bag .liq{display:none}
+.halo{display:none}
 .liq{position:absolute;left:0;right:0;bottom:0;height:62%}
 .clean .liq{background:linear-gradient(180deg,rgba(150,205,240,.62),rgba(70,145,210,.84))}
 .dirty .liq{height:14%;background:linear-gradient(180deg,rgba(150,135,105,.8),rgba(95,82,62,.92))}
@@ -145,8 +151,8 @@ svg.g{width:20px;height:20px;flex:none;fill:currentColor}
 .tank.s-warn .liq{height:88%}
 .tank.s-off .liq,.tank.s-none .liq{display:none}
 /* dust bag and detergent pod sit behind the gold lid (detergent left, bag right): windows cut into it like the water tanks */
-.tank.det{left:7.5%;top:42%;width:25.5%;height:23%}
-.tank.bag{left:35.5%;top:42%;width:56.5%;height:23%}
+.tank.det{left:20%;top:50%;width:29%;height:14%}
+.tank.bag{left:51%;top:50%;width:29%;height:14%}
 .det i:not(.ts){position:absolute;top:12%;width:36%;height:50%;border-radius:calc(var(--mw,336px)*.014);overflow:hidden;background:rgba(255,255,255,.35);box-shadow:inset 0 1px 3px rgba(30,36,50,.3)}
 .det i.a{left:9%}.det i.b{right:9%}
 .det i:not(.ts)::before{content:"";position:absolute;left:0;right:0;bottom:0;height:62%}
@@ -1019,20 +1025,9 @@ function paintBay(c, im) {
 const STATION = { src: new URL("./station.png", import.meta.url).href, docked: null, away: null, loading: null };
 function stationImages() {
   if (STATION.loading) return STATION.loading;
-  STATION.loading = new Promise((res) => {
-    const im = new Image();
-    im.onload = () => {
-      try {
-        const a = document.createElement("canvas"); a.width = im.naturalWidth; a.height = im.naturalHeight; const ac = a.getContext("2d"); ac.drawImage(im, 0, 0); trimAlpha(ac);
-        STATION.docked = a.toDataURL();
-        const b = document.createElement("canvas"); b.width = a.width; b.height = a.height; const bc = b.getContext("2d"); bc.drawImage(im, 0, 0); paintBay(bc, im); trimAlpha(bc);
-        STATION.away = b.toDataURL();
-      } catch (e) { STATION.docked = STATION.away = STATION.src; }
-      res();
-    };
-    im.onerror = () => { STATION.docked = STATION.away = ""; res(); };
-    im.src = STATION.src;
-  });
+  // Dreame X50 dock: two ready-made cutouts (docked, empty) instead of one photo with a painted bay
+  const load = (key, file) => new Promise((res) => { const im = new Image(); const u = new URL(file, import.meta.url).href; im.onload = () => { STATION[key] = u; res(); }; im.onerror = () => { STATION[key] = ""; res(); }; im.src = u; });
+  STATION.loading = Promise.all([load("docked", "./x50-black-docked.png"), load("away", "./x50-black-away.png")]);
   return STATION.loading;
 }
 
@@ -1626,6 +1621,7 @@ class MovaGlassCard extends HTMLElement {
     const cleaning = ["cleaning", "paused", "returning"].includes(ph.key);
     if (cleaning && !this._wasCleaning) this._trail = [];
     this._wasCleaning = cleaning;
+    if (!this._seeded && this._hass && this._e.map) { this._seeded = true; this._seedTrail(); }
     if (cleaning && mp.pos) { const l = this._trail[this._trail.length - 1]; if (!l || l[0] !== +mp.pos.x || l[1] !== +mp.pos.y) this._trail.push([+mp.pos.x, +mp.pos.y]); }
     this._overlay(ph, mp, docked);
     const f1 = this.$(".pfoot .f1"), f2 = this.$(".pfoot .f2");
@@ -1649,6 +1645,23 @@ class MovaGlassCard extends HTMLElement {
     dnd.querySelector("b").textContent = !BAD.has(ds) && !BAD.has(de) ? `${ds}–${de}` : "Do not disturb";
     dnd.classList.toggle("off", this.sv("dnd") !== "on"); dnd.disabled = !this.online || !this.ok("dnd");
     dnd.setAttribute("aria-label", `Do not disturb ${this.sv("dnd") === "on" ? "on" : "off"}${!BAD.has(ds) ? `, ${ds} to ${de}` : ""}. Tap to turn it ${this.sv("dnd") === "on" ? "off" : "on"}`);
+  }
+  // ponytail: the last job's path rebuilt from HA's recorder (the add-on draws no cleaned area); as fine as the map entity's updates
+  async _seedTrail() {
+    try {
+      const cam = this._e.map, task = cam.replace("camera.", "sensor.").replace(/_map$/, "_task_status");
+      const q = (start, end, id, bare) => this._hass.callWS({ type: "history/history_during_period", start_time: start, end_time: end, entity_ids: [id], minimal_response: bare, no_attributes: bare, significant_changes_only: false }).then((r) => r[id] || []);
+      const now = new Date(), rows = await q(new Date(now - 12 * 36e5).toISOString(), now.toISOString(), task, true);
+      const idle = (x) => ["completed", "unavailable", "unknown"].includes(x) || /^(cruising|docking)/.test(x);
+      let i = rows.length - 1; while (i >= 0 && idle(rows[i].s)) i--;
+      if (i < 0) return;
+      const done = rows.slice(i + 1).find((r) => r.s === "completed");
+      while (i > 0 && rows[i - 1].s !== "completed") i--;
+      const t = (r) => new Date((r.lu || r.lc) * 1000);
+      const pos = await q(t(rows[i]).toISOString(), (done ? new Date(+t(done) + 3e5) : now).toISOString(), cam, false);
+      const pts = []; for (const r of pos) { const v = r.a && r.a.vacuum_position, l = pts[pts.length - 1]; if (v && (!l || l[0] !== +v.x || l[1] !== +v.y)) pts.push([+v.x, +v.y]); }
+      this._trail = pts.concat(this._trail); this._update();
+    } catch (e) { console.warn("mova-glass-card: trail", e); }
   }
   _lastClean() {
     const h = this.st("history"); if (!h || !h.attributes) return "";
@@ -1686,7 +1699,7 @@ class MovaGlassCard extends HTMLElement {
     // done rooms: a faint clean sheen
     fx.innerHTML = `<defs><linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".42" stop-color="#fff" stop-opacity=".05"/><stop offset=".5" stop-color="#fff" stop-opacity=".2"/><stop offset=".58" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient></defs>`
       + M.rooms.filter((r) => mp.done.includes(r.id)).map((r) => `<path d="${this._P(r.poly)}" fill="url(#sheen)"/>`).join("")
-      + (this._trail.length > 1 ? (() => { const d = "M" + this._trail.map(([x, y]) => this._SP(x, y).map((v) => v.toFixed(1)).join(",")).join("L"); return `<path d="${d}" fill="none" stroke="#fff" stroke-opacity=".10" stroke-width="${300 * PS}" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#bfe0ff" stroke-opacity=".55" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>`; })() : "");
+      + (this._trail.length > 1 ? (() => { const d = "M" + this._trail.map(([x, y]) => this._SP(x, y).map((v) => v.toFixed(1)).join(",")).join("L"); return `<path d="${d}" fill="none" stroke="#1e88ff" stroke-opacity=".30" stroke-width="${300 * PS}" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#0b5fd6" stroke-opacity=".95" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>`; })() : "");
     sels.innerHTML = (cur != null && M.rooms.some((r) => r.id === cur) ? `<path class="cur" d="${this._P(M.rooms.find((r) => r.id === cur).poly)}"/>` : "")
       + this._sel.map((id) => M.rooms.find((r) => r.id === id)).filter(Boolean).map((r) => `<path class="sel" d="${this._P(r.poly)}"/>`).join("");
     // robot out of the dock: blue dot with its heading
@@ -1992,7 +2005,7 @@ class MovaGlassCard extends HTMLElement {
       this.$(".nlist").innerHTML = items.map((i) => `<div class="lg panel nrow"><i class="dot" style="background:var(--amber);color:var(--amber)"></i><div class="t"><b>${esc(nice(String(i).replace(/_/g, " ")))}</b><small>Reported by the robot</small></div></div>`).join("")
         + low.map((r) => { const c = r.v >= 70 ? "var(--green)" : r.v >= 40 ? "#C7D63A" : "var(--amber)"; return `<div class="lg panel nrow"><i class="dot" style="background:${c};color:${c}"></i><div class="t"><b>${r.act}</b><small>${r.n} at ${Math.round(r.v)} %${r.h != null ? ` · about ${Math.round(r.h)} h of use left` : ""}</small></div></div>`; }).join("");
     }
-    const tiles = [["clean_water_tank_status", "Clean water"], ["dirty_water_tank_status", "Dirty water"], ["dust_bag_status", "Dust bag"], ["detergent_status", "Detergent"], ["mop_pad", "Mop pads"]]
+    const tiles = [["dust_bag_status", "Dust bag"], ["detergent_status", "Detergent"], ["mop_pad", "Mop pads"]]
       .map(([k, n]) => { const [w, look] = this._look(k); return `<div class="lg panel stile ${look === "ok" ? "" : look === "off" ? "off" : "warn"}"><b class="t"><i></i>${esc(w)}</b><span class="t">${n}</span></div>`; }).join("");
     if (tiles !== this._tilesKey) { this._tilesKey = tiles; this.$(".stiles").innerHTML = tiles; }
     this.$(".lastc").innerHTML = this._lastClean();
