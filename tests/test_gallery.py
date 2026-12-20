@@ -485,6 +485,17 @@ def test_history_list_and_encrypted_file_is_not_available(tmp_path):
     assert ctx.calls == []
 
 
+def test_history_path(tmp_path):
+    g, ctx, store = make(tmp_path)
+    history_events(store)
+    put(store, "ali_dreame/hist/plain", frames.encode(frame(tail={"tr": "W10,20L5,0"})))
+    assert get(g, ctx, "/api/gallery/history_path", "n=2") == (200, {"time": 100, "tr": "W10,20L5,0"}, {})
+    assert get(g, ctx, "/api/gallery/history_path", "n=1")[1]["reason"] == "encrypted"
+    assert get(g, ctx, "/api/gallery/history_path", "n=9")[1]["reason"] == "no map"
+    put(store, "ali_dreame/hist/plain", frames.encode(frame()))
+    assert get(g, ctx, "/api/gallery/history_path", "n=2")[1]["reason"] == "no path"
+
+
 def test_render_text_reasons():
     assert gallery.render_text("a,b") == (None, "encrypted")
     assert gallery.render_text("!!!") == (None, "undecodable")

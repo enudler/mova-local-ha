@@ -48,6 +48,10 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
   the robot's xp2p info, which Dreame robots never publish, so every talk ended in
   `503 no xp2p info from the robot yet`. It now uses the same STUN-built info as `/live.flv`.
   Compiles; **not yet tried on the robot**. `hub_gateway: on` did not supply the info either.
+- **Job path** (`mova_local/gallery.py`): `GET /api/gallery/history_path?n=<n>` returns `{time, tr}` from the
+  robot's own record of job n (newest first). `tr` is the whole path in robot mm: `W<x>,<y>` starts a stroke at
+  an absolute point, `L<dx>,<dy>` steps from the previous point (about 5 cm apart). The recorder's
+  `vacuum_position` comes only once a minute while the robot cleans, so lines drawn from it are not its route.
 - **Card** (`card/mova-glass-card.js`), a personal variant:
   - station picture loaded from two files next to the card, `x50-black-docked.png` and `x50-black-away.png`
     (supply your own; the vendor's product pictures are not redistributed here);

@@ -15,6 +15,7 @@ Routes:
     POST /api/gallery/wifi_map  body {}      action 6/4: the robot makes a new Wi-Fi map [unpinned: what it uploads]
     GET  /api/gallery/recovery_map?n=<n>     PNG of recovery entry n (`rismobj` upload)
     GET  /api/gallery/history_map?n=<n>      PNG of history entry n (event 4.1 piid 9 upload), newest first
+    GET  /api/gallery/history_path?n=<n>     JSON {time, tr} of that entry: the job's whole path, robot mm
 
 Object names (6.9, `rismobj`, 4.1 piid 9) are robot data: they reach the disk only through store.resolve_upload,
 exact lookup, and never appear in the index or a log line (they carry the DID, R6).
@@ -173,6 +174,7 @@ class Gallery:
             ("POST", "/api/gallery/wifi_map"): (self._wifi_request, "ha"),
             ("GET", "/api/gallery/recovery_map"): (self._recovery_map, "ha"),
             ("GET", "/api/gallery/history_map"): (self._history_map, "ha"),
+            ("GET", "/api/gallery/history_path"): (self._history_path, "ha"),
         }
 
     def photos(self, ctx):
@@ -313,3 +315,9 @@ class Gallery:
         frame, reason = self._history_frame(items[n]) if n is not None and n < len(items) else (None, "no map")
         png, reason = render_frame(frame) if frame is not None else (None, reason)
         return _png(png) if png else _na(reason)
+
+    async def _history_path(self, ctx, req, body):
+        n, items = _int_arg(req, "n"), self._history()
+        frame, reason = self._history_frame(items[n]) if n is not None and n < len(items) else (None, "no map")
+        tr = mapimg.tail_json(frame).get("tr") if frame is not None else None
+        return (200, {"time": items[n][0], "tr": tr}, {}) if isinstance(tr, str) else _na(reason or "no path")
