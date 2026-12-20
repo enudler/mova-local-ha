@@ -63,3 +63,7 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
   `vacuum.<p>` has no rooms attribute: track `sensor.<p>_current_room` during the job.
 - Apple Home: the HomeKit bridge cannot show vacuum rooms. Per-room `input_boolean`s plus a start script,
   bridged as switches, do the job.
+- Light and dark: the card follows Home Assistant's mode (day scene in light mode) unless its config pins
+  `theme: day` or `theme: evening`. A dashboard skin that forces dark colours around the card should switch off
+  in light mode as well.
+- The card has a wider phone layout (class `row`, 560 px and up) for unfolded foldables.

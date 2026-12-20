@@ -352,6 +352,11 @@ svg.g{width:20px;height:20px;flex:none;fill:currentColor}
 .cam .poster{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
   background:radial-gradient(80% 70% at 50% 40%,rgba(80,90,110,.35),rgba(10,12,16,.9)),#0d0f13;color:rgba(255,255,255,.7);font-size:13px;font-weight:500}
 .cam .poster .lg{color:#fff;height:48px;padding:0 20px 0 16px;font-size:15px;font-weight:700}
+.phone:not(.low):not(.cover):not(.land) .cam{flex:0 0 auto;width:100%;aspect-ratio:16/9;max-height:50%}
+.phone:not(.low):not(.cover):not(.land):not(.row) .drv{container-type:size}.phone:not(.low):not(.cover):not(.land):not(.row) .cam{max-height:40cqh}.phone:not(.low):not(.cover):not(.land):not(.row) .inset{height:clamp(80px,calc(100cqh - 330px),150px)}
+.phone.row .dgrid{flex-wrap:nowrap}.phone.row .dside{flex:0 0 150px;min-width:0}.phone.row .inset{flex:1 1 0;height:132px}
+.phone .rl{height:19px;padding:0 7px;font-size:11px}
+.phone:not(.low):not(.cover) .drv{overflow-y:auto;scrollbar-width:none;border-radius:24px}.phone:not(.low):not(.cover) .drv>*{flex-shrink:0} /* Safari shrank the flex item to its 120px minimum */
 .cam .stream{position:absolute;inset:0}
 .cam .stream:empty{display:none}
 .cam .stream>:not(.lg){width:100%;height:100%;object-fit:cover;display:block}
@@ -1288,7 +1293,7 @@ class MovaGlassCard extends HTMLElement {
     const W = this.$(".first").clientWidth, H = scr.clientHeight; if (!W || !H) return;
     const phone = scr.classList.contains("cover") || Math.min(W, H) < 600 && (W < 900 || (W < 1000 && H <= 520)), mid = !phone && W < 1200, compact = !phone && W < 1000 && H >= 600; // compact: iPhone Duo open screen
     scr.classList.toggle("phone", phone); scr.classList.toggle("narrow", W < 420); scr.classList.toggle("mid", mid); scr.classList.toggle("wide", !phone && !mid);
-    scr.classList.toggle("land", phone && W > H && H <= 520); scr.classList.toggle("low", phone && W > H && H < 460); // low: iPhone on its side
+    scr.classList.toggle("land", phone && W > H && H <= 520); scr.classList.toggle("row", phone && W >= 560 && !(W > H && H <= 520)); scr.classList.toggle("low", phone && W > H && H < 460); // low: iPhone on its side
     scr.classList.toggle("compact", compact); scr.classList.toggle("tall", compact && H > W);
     this._W = W; this._H = H; this._phone = phone; this._tall = compact && H > W;
     this.$(".main").style.top = ""; // set by the portrait layout; cleared before the plan is drawn for the new size
@@ -1673,9 +1678,9 @@ class MovaGlassCard extends HTMLElement {
   _coLow() { const c = this.$(".screen").classList; return c.contains("cover") || c.contains("compact") && !c.contains("tall"); } // Duo on its side: the callout sits under the plan
   _drawPlan(robotIn, stale) {
     const M = this._M, wrap = this.$(".planwrap"), plan = this.$(".plan");
-    const W = wrap.clientWidth, H = wrap.clientHeight, m = this._coLow() ? 8 : 10, top = this._coLow() && !stale ? m : 72; // room above the plan for the callout (compact: only for the banner)
+    const W = wrap.clientWidth, H = wrap.clientHeight, m = this._coLow() ? 8 : 10, top = this._coLow() && !stale ? m : this._phone ? 30 : 72; // room above the plan for the callout (compact: only for the banner)
     const fit = (rot, w = W, h = H - top + m) => Math.min((w - 2 * m) / (rot ? M.HH : M.HW), (h - 2 * m) / (rot ? M.HW : M.HH));
-    this._ROT = fit(true) >= fit(false);
+    this._ROT = fit(true) > fit(false) * 1.3; // a turned plan turns its labels too: only when it is clearly larger
     let PS = fit(this._ROT), low = 0, side = false;
     if (this._cover) { // folded Duo: the plan, either way up, beside the clock or under it, whichever draws it larger
       const C = [[true, W - 62, H, 0], [false, W - 62, H, 0], [true, W, H - 88, 88], [false, W, H - 88, 88]].map(([q, w, h, t]) => ({ q, t, s: fit(q, w, h) })), b = C.reduce((a, c) => (c.s > a.s * 1.02 ? c : a));
