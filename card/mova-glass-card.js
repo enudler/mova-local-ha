@@ -137,6 +137,12 @@ svg.g{width:20px;height:20px;flex:none;fill:currentColor}
   background:linear-gradient(180deg,rgba(196,204,212,.5),rgba(226,231,236,.34));
   box-shadow:inset 0 calc(var(--mw,336px)*.008) calc(var(--mw,336px)*.02) rgba(30,36,50,.32),0 0 0 1px rgba(255,255,255,.7)}
 .tank.dirty{left:16%}.tank.clean{left:53.5%}
+/* plumbed station: no water tanks to show */
+.tank.dirty,.tank.clean{display:none}
+/* X50 dock has no tank windows: detergent and dust bag are plain status chips on the silver band */
+.tank.det,.tank.bag{background:none!important;box-shadow:none!important;overflow:visible}
+.tank.det::after,.tank.bag::after,.tank.det i:not(.ts),.tank.bag .liq{display:none}
+.halo{display:none}
 .liq{position:absolute;left:0;right:0;bottom:0;height:62%}
 .clean .liq{background:linear-gradient(180deg,rgba(150,205,240,.62),rgba(70,145,210,.84))}
 .dirty .liq{height:14%;background:linear-gradient(180deg,rgba(150,135,105,.8),rgba(95,82,62,.92))}
@@ -145,8 +151,8 @@ svg.g{width:20px;height:20px;flex:none;fill:currentColor}
 .tank.s-warn .liq{height:88%}
 .tank.s-off .liq,.tank.s-none .liq{display:none}
 /* dust bag and detergent pod sit behind the gold lid (detergent left, bag right): windows cut into it like the water tanks */
-.tank.det{left:7.5%;top:42%;width:25.5%;height:23%}
-.tank.bag{left:35.5%;top:42%;width:56.5%;height:23%}
+.tank.det{left:20%;top:50%;width:29%;height:14%}
+.tank.bag{left:51%;top:50%;width:29%;height:14%}
 .det i:not(.ts){position:absolute;top:12%;width:36%;height:50%;border-radius:calc(var(--mw,336px)*.014);overflow:hidden;background:rgba(255,255,255,.35);box-shadow:inset 0 1px 3px rgba(30,36,50,.3)}
 .det i.a{left:9%}.det i.b{right:9%}
 .det i:not(.ts)::before{content:"";position:absolute;left:0;right:0;bottom:0;height:62%}
@@ -639,6 +645,7 @@ const ICON = {
   moon: '<path d="M12.6 2.2A7.8 7.8 0 1 0 17.8 13 6.4 6.4 0 0 1 12.6 2.2z"/>',
   layers: '<path d="M10 2.6 2.8 6.5 10 10.4l7.2-3.9z"/><path d="m3 10 7 3.8 7-3.8M3 13.4l7 3.8 7-3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
   zone: '<path d="M3 6.2V4.6C3 3.7 3.7 3 4.6 3h1.6M13.8 3h1.6c.9 0 1.6.7 1.6 1.6v1.6M17 13.8v1.6c0 .9-.7 1.6-1.6 1.6h-1.6M6.2 17H4.6c-.9 0-1.6-.7-1.6-1.6v-1.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><rect x="7" y="7" width="6" height="6" rx="1.3"/>',
+  go: '<path d="M17.2 2.3 2.9 8.2c-.7.3-.6 1.3.1 1.5l5.4 1.4 1.4 5.4c.2.7 1.2.8 1.5.1l5.9-14.3c.2-.5-.3-1-.8-.8z"/>',
   pin: '<path d="M10 1.6a6.2 6.2 0 0 1 6.2 6.2c0 4.3-4.6 8.6-5.5 9.6a.9.9 0 0 1-1.4 0c-.9-1-5.5-5.3-5.5-9.6A6.2 6.2 0 0 1 10 1.6zm0 3.9a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z" fill-rule="evenodd"/>',
   vol: '<path d="M9.3 3.3c.6-.5 1.5-.1 1.5.7v12c0 .8-.9 1.2-1.5.7L5.6 13.6H3.4c-.8 0-1.4-.6-1.4-1.4V7.8c0-.8.6-1.4 1.4-1.4h2.2z"/><path d="M13.4 6.6a4.6 4.6 0 0 1 0 6.8M15.6 4.4a7.8 7.8 0 0 1 0 11.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   clock: '<path d="M10 1.8a8.2 8.2 0 1 1 0 16.4 8.2 8.2 0 0 1 0-16.4zm0 1.8a6.4 6.4 0 1 0 0 12.8 6.4 6.4 0 0 0 0-12.8zm0 1.6c.5 0 .9.4.9.9v3.5l2.4 1.4a.9.9 0 1 1-.9 1.6l-2.8-1.7a.9.9 0 0 1-.5-.8v-4c0-.5.4-.9.9-.9z"/>',
@@ -1195,20 +1202,9 @@ function paintBay(c, im) {
 const STATION = { src: new URL("./station.png", import.meta.url).href, docked: null, away: null, loading: null };
 function stationImages() {
   if (STATION.loading) return STATION.loading;
-  STATION.loading = new Promise((res) => {
-    const im = new Image();
-    im.onload = () => {
-      try {
-        const a = document.createElement("canvas"); a.width = im.naturalWidth; a.height = im.naturalHeight; const ac = a.getContext("2d"); ac.drawImage(im, 0, 0); trimAlpha(ac);
-        STATION.docked = a.toDataURL();
-        const b = document.createElement("canvas"); b.width = a.width; b.height = a.height; const bc = b.getContext("2d"); bc.drawImage(im, 0, 0); paintBay(bc, im); trimAlpha(bc);
-        STATION.away = b.toDataURL();
-      } catch (e) { STATION.docked = STATION.away = STATION.src; }
-      res();
-    };
-    im.onerror = () => { STATION.docked = STATION.away = ""; res(); };
-    im.src = STATION.src;
-  });
+  // Dreame X50 dock: two ready-made cutouts (docked, empty) instead of one photo with a painted bay
+  const load = (key, file) => new Promise((res) => { const im = new Image(); const u = new URL(file, import.meta.url).href; im.onload = () => { STATION[key] = u; res(); }; im.onerror = () => { STATION[key] = ""; res(); }; im.src = u; });
+  STATION.loading = Promise.all([load("docked", "./x50-black-docked.png"), load("away", "./x50-black-away.png")]);
   return STATION.loading;
 }
 
@@ -1267,6 +1263,7 @@ const HTML = `
         </div>
         <div class="maptools">
           <button class="lg round rbtn" data-act="zone" aria-label="Zone clean: draw a rectangle on the plan" aria-pressed="false">${svg("zone")}</button>
+          <button class="lg round rbtn" data-act="goto" aria-label="Go to: tap a spot on the plan" aria-pressed="false">${svg("go")}</button>
           <button class="lg round rbtn" data-act="layers" aria-label="Map layers" aria-expanded="false" hidden>${svg("layers")}</button>
           <button class="lg round rbtn" data-act="locate" data-pk="locate" aria-label="Locate robot">${svg("pin")}</button>
           <button class="lg round rbtn" data-act="vol" aria-label="Robot volume" aria-expanded="false">${svg("vol")}</button>
@@ -1736,15 +1733,19 @@ class MovaGlassCard extends HTMLElement {
       case "dnd": if (this.ok("dnd")) this.call("dnd", "switch", this.sv("dnd") === "on" ? "turn_off" : "turn_on", {}, { entity_id: E.dnd }); break;
       case "vol": { const p = this.$(".volpop"), open = !p.classList.contains("on"); p.classList.toggle("on", open); b.setAttribute("aria-expanded", open); this._update(true); break; }
       case "zone": this._zoneMode(!this._zoning); break;
+      case "goto": this._gotoMode(!this._going); break;
       case "layers": { const p = this.$(".laypop"), open = !p.classList.contains("on"); p.classList.toggle("on", open); b.setAttribute("aria-expanded", open); this._layMenu(); this._placeTools(); break; }
       case "layer": { const L = this._lay, k = b.dataset.k; L[k] = !L[k]; try { localStorage.setItem("mova-glass-layers", JSON.stringify(L)); } catch (e) { /* private mode */ } if (!L.found) this._find(null); this._layMenu(); this._update(true); break; }
       case "find": this._find(b.dataset.i === "" ? null : +b.dataset.i); break;
       case "findbig": this.$(".find").classList.toggle("big"); break;
-      case "unsel": this._sel = []; this._zone = null; this._update(true); break;
+      case "unsel": this._sel = []; this._zone = null; this._pin = null; this._update(true); break;
       case "floor": this._goFloor(b.dataset.id); break;
       case "clean":
         if (this._away) break;
-        if (this._zone) {
+        if (this._pin) {
+          const [x, y] = this._pin.map(Math.round);
+          if (this.call("clean", "vacuum", "send_command", { command: "goto", params: { x, y } }, vac)) this._gotoMode(false);
+        } else if (this._zone) {
           const z = this._zone, box = [Math.min(z[0], z[2]), Math.min(z[1], z[3]), Math.max(z[0], z[2]), Math.max(z[1], z[3])].map(Math.round);
           if (this.call("clean", "vacuum", "send_command", { command: "clean_zone", params: { zones: [box] } }, vac)) { this._zone = null; this._zoneMode(false); }
         } else if (this._sel.length) {
@@ -1763,9 +1764,17 @@ class MovaGlassCard extends HTMLElement {
 
   // ---------- map pane ----------
   _zoneMode(on) {
+    if (on) this._gotoMode(false);
     this._zoning = on; this.$(".screen").classList.toggle("zoning", on);
     this.$('[data-act="zone"]').setAttribute("aria-pressed", on);
     if (on) this._sel = []; else this._zone = null;
+    this._update(true);
+  }
+  _gotoMode(on) {
+    if (on && this._zoning) this._zoneMode(false);
+    this._going = on; this._pin = null;
+    const b = this.$('[data-act="goto"]'); if (b) b.setAttribute("aria-pressed", on);
+    if (on) this._sel = [];
     this._update(true);
   }
   _SP(x, y) { const M = this._M, PS = this._PS; return this._ROT ? [(M.maxY - y) * PS, (M.maxX - x) * PS] : [(x - M.minX) * PS, (M.maxY - y) * PS]; }
@@ -1782,6 +1791,7 @@ class MovaGlassCard extends HTMLElement {
       const d = this._pd; this._pd = null; if (!d || d.id !== ev.pointerId) return;
       const moved = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
       if (this._zoning) { if (moved < 8) this._zone = null; this._update(true); return; }
+      if (this._going) { if (moved <= 10 && !this._away) this._pin = this._PW(...d.b); this._update(true); return; }
       if (moved > 10) return;
       const pin = this._pinAt(...d.b); if (pin != null) { this._find(pin); return; }
       if (this._fi != null) this._find(null);
@@ -1812,7 +1822,7 @@ class MovaGlassCard extends HTMLElement {
     if (cleaning) this._fl = null;
     const H = this._ht, rec = H && H.rec, trk = this._hsel && this._tmap ? this._tmap.get(+this._hsel) : null, own = rec && this._fl == null ? H.M : null;
     const f = own ? { M: own } : this._floorOf(this._fl) || this._floorOf(rec ? rec.map_id : trk) || this._floorOf(this.attr("map", "map_id")) || (this._F || [])[0];
-    if (f && f.M !== this._M) { this._M = f.M; this._sel = []; this._zone = null; if (this._zoning) { this._zoning = false; this.$(".screen").classList.remove("zoning"); this.$('[data-act="zone"]').setAttribute("aria-pressed", false); } }
+    if (f && f.M !== this._M) { this._M = f.M; this._sel = []; this._zone = null; this._pin = null; if (this._zoning) { this._zoning = false; this.$(".screen").classList.remove("zoning"); this.$('[data-act="zone"]').setAttribute("aria-pressed", false); } if (this._going) { this._going = false; this.$('[data-act="goto"]').setAttribute("aria-pressed", false); } }
     this._own = !!own;
     // what is loaded belongs to a map the card does not have: a past clean's, or the latest clean when that was on another floor
     const M = this._M, last = this._tracks && this._tmap ? this._tmap.get(this._tracks[0]) : null, not = (id) => String(id) !== String(M.map_id);
@@ -1887,6 +1897,7 @@ class MovaGlassCard extends HTMLElement {
     this.$('[data-act="vol"]').disabled = !this.online;
     this.$('[data-act="locate"]').disabled = !this.online;
     this.$('[data-act="zone"]').disabled = !this.online || other;
+    this.$('[data-act="goto"]').disabled = !this.online || other;
     this.$('.callout [data-act="clean"]').disabled = !this.online;
     const wrap = this.$(".planwrap"); if (!wrap.offsetWidth) { this._planKey = null; return; }
     const robotIn = docked && this.online && !other;
@@ -2020,13 +2031,18 @@ class MovaGlassCard extends HTMLElement {
   _callout(named) {
     const co = this.$(".callout"), st = this.$(".ov .stem"), anc = this.$(".ov .anchor"), M = this._M, on = this.online;
     const rooms = this._sel.map((id) => M.rooms.find((r) => r.id === id)).filter(Boolean);
-    const show = !!this._zone || rooms.length > 0;
+    const show = !!this._pin || !!this._zone || rooms.length > 0;
     co.classList.toggle("on", show); st.style.display = anc.style.display = show ? "" : "none";
     const low = this._coLow(); this.$(".pfoot").classList.toggle("under", show && low);
     if (!show) return;
     const go = co.querySelector(".go");
     let ax, ay;
-    if (this._zone) {
+    if (this._pin) {
+      const [x, y] = this._pin, room = M.rooms.find((r) => inPoly(x, y, r.poly));
+      co.querySelector("b").textContent = "Go to"; co.querySelector("small").textContent = room ? room.name : "This spot";
+      go.textContent = "Go here"; go.disabled = !on;
+      [ax, ay] = this._SP(x, y);
+    } else if (this._zone) {
       const z = this._zone, w = Math.abs(z[2] - z[0]), h = Math.abs(z[3] - z[1]);
       co.querySelector("b").textContent = "Zone"; co.querySelector("small").textContent = `${(w / 1000).toFixed(1)} × ${(h / 1000).toFixed(1)} m`;
       go.textContent = "Clean zone"; go.disabled = !on || w <= 100 || h <= 100; // the add-on refuses a side of 100 mm or less
@@ -2562,7 +2578,7 @@ class MovaGlassCard extends HTMLElement {
       this.$(".nlist:not(.washset)").innerHTML = items.map((i) => `<div class="lg panel nrow"><i class="dot" style="background:var(--amber);color:var(--amber)"></i><div class="t"><b>${esc(nice(String(i).replace(/_/g, " ")))}</b><small>Reported by the robot</small></div></div>`).join("")
         + low.map((r) => { const c = r.v >= 70 ? "var(--green)" : r.v >= 40 ? "#C7D63A" : "var(--amber)"; return `<div class="lg panel nrow"><i class="dot" style="background:${c};color:${c}"></i><div class="t"><b>${r.act}</b><small>${r.n} at ${Math.round(r.v)} %${r.h != null ? ` · about ${Math.round(r.h)} h of use left` : ""}</small></div>${r.rst ? `<button class="nrst t ${r.rst}" data-act="creset" data-k="${r.k}" aria-label="${r.rst === "arm" ? "Tap again to reset" : "Reset"}: ${r.n}">${r.rst === "arm" ? "Tap again" : r.rst === "send" ? "Resetting" : "Reset"}</button>` : ""}</div>`; }).join("");
     }
-    const tiles = [["clean_water_tank_status", "Clean water"], ["dirty_water_tank_status", "Dirty water"], ["dust_bag_status", "Dust bag"], ["detergent_status", "Detergent"], ["mop_pad", "Mop pads"]]
+    const tiles = [["dust_bag_status", "Dust bag"], ["detergent_status", "Detergent"], ["mop_pad", "Mop pads"]]
       .map(([k, n]) => { const [w, look] = this._look(k); return `<div class="lg panel stile ${look === "ok" ? "" : look === "off" ? "off" : "warn"}"><b class="t"><i></i>${esc(w)}</b><span class="t">${n}</span></div>`; }).join("");
     if (tiles !== this._tilesKey) { this._tilesKey = tiles; this.$(".stiles").innerHTML = tiles; }
     this.$(".lastc").innerHTML = this._lastClean();
