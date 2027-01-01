@@ -1,7 +1,7 @@
 """Extras endpoints (EXTRAS §3): extra zone, obstacle ignore, and schedules in property 8.2 (whole-house, rooms,
 zones, shortcut and CleanGenius; PHASE2 §A9, PLAN3 §1). Cruise schedules (8.5) live in cruise.py.
 
-Room, shortcut and CleanGenius entries carry the selected map id as the app writes them (tasks.md @41450225,
+Room, shortcut and CleanGenius entries carry the selected map id in this writer (tasks.md @41450225,
 @41450700, @41447614); without a known selected map they answer 409. Whole-house and zone entries keep map id 0, as
 before (PLAN3 skips the app's zone format). Shortcut entry: mop = shortcut id << 8, area 0. CleanGenius entry:
 mop = smart clean mode | (8 + turbidity) << 4 (turbidity 1 -> 9, 2 -> 10), area 0 or the room ids.
@@ -17,8 +17,9 @@ Without it (or without discovery) room schedules answer 409 "no map yet"; zones 
 `Extras.map_id` returns the selected map id or None. Wiring (slice W, any time after Extras is built):
     app.extras.map_id = functools.partial(rooms.selected_map_id, forward.saved_map_file)
 A shortcut schedule's id must be in the robot's 4.48 list (one fresh read, tasks.shortcuts).
-CleanGenius smart_clean_mode 2 or 3 [inferred: Tasshack types.py:807-812 CleanGeniusMode; no schedule observed].
-A CleanGenius entry with area 0 also carries the selected map id [inferred: tasks.md ties it to the room form].
+CleanGenius schedules (8.2) use 2 for Vac & Mop and 4 for Mop after Vac on the V50 Ultra (#65).
+Keep 3 for compatibility. The live selector (28.5) has its own values.
+This writer uses the selected map id even for area 0. MOVAhome used 0 for those entries on the V50 Ultra (#65).
 """
 import asyncio
 import json
@@ -159,18 +160,21 @@ def _head(id, time, days, enabled, map_id=0):
     return f"{id}-{int(enabled)}-{time}-{week}-{int(bool(days))}-{map_id}"
 
 
-def encode(id, time, days, enabled, suction, route, water, clean_type, times):
-    """A whole-house entry (EXTRAS §3.4); mop effect is always 3 on this model."""
-    mop = pack({"route": route, "custom": clean_type, "mop_effect": 3, "suction": suction, "times": times}, MOP)
-    return f"{_head(id, time, days, enabled)}-{water}-{mop}-0"
+def encode(id, time, days, enabled, suction, route, water, clean_type, times, mop_effect=3, mop_temp=0,
+           map_id=0):
+    """A whole-house entry (EXTRAS §3.4); a new entry gets mop effect 3, an edited one keeps its own."""
+    mop = pack({"route": route, "custom": clean_type, "mop_effect": mop_effect, "mop_temp": mop_temp,
+                "suction": suction, "times": times}, MOP)
+    return f"{_head(id, time, days, enabled, map_id)}-{water}-{mop}-0"
 
 
 # inferred: room and zone entries carry mode 0 and mop 0, as the §3.4 decode vectors do; the robot's own form for
 # these two fields is unpinned until the F9 live test reads back a written entry
 
 def encode_rooms(id, time, days, enabled, rooms, map_id=0):
-    """A rooms entry: one room code per room (ROOM layout), mop effect 3 and mop temperature 0 as whole-house."""
-    codes = ",".join(str(pack({**r, "mop_effect": 3}, ROOM)) for r in rooms)
+    """A rooms entry: one room code per room (ROOM layout), mop effect 3 and mop temperature 0 as whole-house
+    unless the room has its own."""
+    codes = ",".join(str(pack({"mop_effect": 3, **r}, ROOM)) for r in rooms)
     return f"{_head(id, time, days, enabled, map_id)}-0-0-{codes}"
 
 
@@ -271,7 +275,7 @@ SCHEDULE_RULES = (  # EXTRAS §3.6: key, check, error text
     ("rooms", _rooms_ok, f"rooms: 1 to {MAX_ROOMS} objects with distinct room 1..255 and exactly times 1..3, "
                          "route 1..4, suction 0..3, clean_type 0..3, water 1..32"),
     ("shortcut", lambda v: _in(v, 1, 9999), "shortcut: integer 1..9999, a shortcut id of the robot"),
-    ("smart_clean_mode", lambda v: v in (2, 3) and type(v) is int, "smart_clean_mode: 2 or 3"),  # T types.py:807-812
+    ("smart_clean_mode", lambda v: _in(v, 2, 4), "smart_clean_mode: 2, 3 or 4"),
     ("turbidity", lambda v: v in (1, 2) and type(v) is int, "turbidity: 1 or 2"),
     ("room_ids", lambda v: isinstance(v, list) and len(v) <= MAX_ROOMS and all(_in(r, 1, 255) for r in v)
      and len(set(v)) == len(v), f"room_ids: up to {MAX_ROOMS} distinct integers 1..255"),
@@ -432,6 +436,8 @@ class Extras:
             if body["shortcut"] not in {s["id"] for s in known}:
                 return _bad(f"shortcut {body['shortcut']} is not in the robot's shortcut list")
         target = body.get("id")
+        house_map = 0  # a new whole-house entry has none
+        kept = {}  # room id (house: None) -> the settings no form shows, carried over when an entry is replaced
         async with self._lock:
             fresh, error = await self._fresh(target)
             if error:
@@ -443,6 +449,11 @@ class Extras:
                 d = decode(old)
                 if d["type"] != KIND_TYPE[kind] or d["enable"] == 3:  # a replace never changes the kind
                     return _conflict(f"schedule {target} is not an editable {KIND_TYPE[kind]} entry")
+                if kind in ON_MAP and d["map_id"] not in (0, map_id):  # room ids mean other rooms there
+                    return _conflict(f"schedule {target} is for map {d['map_id']}: select that map first")
+                house_map = d["map_id"]
+                own = {"house": [d["settings"]], "rooms": d["settings"].get("rooms", [])}.get(kind, [])
+                kept = {r.get("room"): {k: r[k] for k in ("mop_effect", "mop_temp")} for r in own}
             elif len(entries(before)) >= MAX_SCHEDULES:
                 return _conflict(f"the robot already has {MAX_SCHEDULES} schedules")
             else:
@@ -451,9 +462,11 @@ class Extras:
                     return _conflict("no free schedule id")
             common = {k: body[k] for k in ("time", "days", "enabled")}
             if kind == "house":
-                entry = encode(target, **common, **{k: body[k] for k in KIND_KEYS["house"]})
+                entry = encode(target, **common, **{k: body[k] for k in KIND_KEYS["house"]}, **kept.get(None, {}),
+                               map_id=house_map)
             elif kind == "rooms":
-                entry = encode_rooms(target, **common, rooms=body["rooms"], map_id=map_id)
+                entry = encode_rooms(target, **common, rooms=[{**r, **kept.get(r["room"], {})} for r in body["rooms"]],
+                                     map_id=map_id)
             elif kind == "shortcut":
                 entry = encode_shortcut(target, **common, shortcut=body["shortcut"], map_id=map_id)
             elif kind == "cleangenius":
@@ -587,3 +600,36 @@ class Extras:
             if time.monotonic() >= deadline:
                 return None
             await asyncio.sleep(UPLOAD_POLL)
+
+
+class Schedules:
+    """GET /api/schedules (peer class "ha"): 8.2 read fresh and decoded, for the map page, which only GETs at
+    load. Writes stay on POST /api/extras/schedule*. The value is never logged (EXTRAS §2.5).
+
+        -> {"ok", "schedules": [decoded entries, §3.4], "max": MAX_SCHEDULES, "map_id": selected map id or None}
+    An unreadable 8.2 answers 409. The read refreshes the robot cache, so sensor.<P>_schedules follows.
+    """
+    name = "schedules"
+    poll = ()
+    commands = {}
+    send_commands = {}
+
+    def __init__(self, map_id=lambda: None):
+        self.map_id = map_id
+        self.routes = {("GET", "/api/schedules"): (self._list, "ha")}
+
+    def configs(self, ctx):
+        return ()
+
+    def states(self, ctx):
+        return {}
+
+    async def _list(self, ctx, req, body):
+        items = await ctx.call("get_properties", [{"siid": SCHEDULE[0], "piid": SCHEDULE[1]}])
+        value = next((i.get("value") for i in items if isinstance(i, dict) and i.get("code") == 0
+                      and (i.get("siid"), i.get("piid")) == SCHEDULE and isinstance(i.get("value"), str)), None) \
+            if isinstance(items, list) else None
+        if value is None:
+            return _conflict("schedule list unreadable")
+        return 200, {"ok": True, "schedules": [decode(e) for e in entries(value)], "max": MAX_SCHEDULES,
+                     "map_id": self.map_id()}, {}

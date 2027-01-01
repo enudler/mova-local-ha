@@ -234,16 +234,43 @@ def _num(v):
     return type(v) in (int, float)
 
 
-def live_carpet_cleanset(frame, map_id):
-    """`carpetcleanset` of a live frame, when the frame belongs to saved map `map_id`; else None. A live frame names
-    its saved map in tail `curid` (an int in task frames, a digit string in docked ones; observed 06/12); its
-    header id is a session counter. Tasshack copies the list from the live map [T map.py:1695-1699]."""
+def saved_map_id(frame):
+    """The saved map the robot was using when it made this live or history frame, by the id it had then: a saved map's
+    id changes when the robot updates the map [Tasshack: docs/map.md]. Tail `curid`, else the header id of the saved
+    map embedded in tail `rism` [Tasshack: map.py]. None when neither says it or the two disagree. Never the frame's
+    own header id: that is a session counter (1 where the saved map is 3 on a MOVA V50 [observed])."""
+    tail = mapimg.tail_json(frame)
+    curid, rism = mapimg.curid(tail), tail.get("rism")
     try:
-        tail = json.loads(frame.tail.decode("utf-8").strip(" \t\r\n\x00"))
-        same = isinstance(tail, dict) and type(map_id) is int and int(str(tail.get("curid"))) == map_id
-    except (AttributeError, ValueError, UnicodeDecodeError):
-        return None
-    return decode(tail)["carpet_cleanset"] if same else None
+        embedded = frames.decode(rism).map_id if isinstance(rism, str) else None
+    except ValueError:
+        embedded = None
+    if curid is None or embedded is None:
+        return embedded if curid is None else curid
+    return curid if curid == embedded else None
+
+
+def clean_map(frame):
+    """(frame, layout or None for mapimg's own choice): the map a past clean was made on, as it was then, from its
+    history frame. That is the saved map embedded in tail `rism`, unless the copy is absent, unreadable or another map's
+    than tail `curid` names: on a map it has just begun the robot sends the old one along [observed, r9419h fw 4.3.9].
+    Then the frame's own cells, what it saw during that clean."""
+    tail = mapimg.tail_json(frame)
+    try:
+        saved = frames.decode(tail["rism"]) if isinstance(tail.get("rism"), str) else None
+    except ValueError:
+        saved = None
+    if saved is not None and saved.width * saved.height and mapimg.curid(tail) in (None, saved.map_id):
+        return saved, None
+    layout = mapimg.layout_for(tail, frame)
+    return frame, mapimg.NEW if layout == "A" and tail.get("ris") in (0, 1) else None
+
+
+def live_carpet_cleanset(frame, map_id):
+    """`carpetcleanset` of a live frame, when its `curid` names saved map `map_id`; else None. Tasshack copies the
+    list from the live map [T map.py:1695-1699]."""
+    tail = mapimg.tail_json(frame)
+    return decode(tail)["carpet_cleanset"] if type(map_id) is int and mapimg.curid(tail) == map_id else None
 
 
 def _id(k):
@@ -527,14 +554,15 @@ def decode(tail, room_ids=None):
     }
 
 
-def from_frame(frame):
+def from_frame(frame, layout=None):
     try:
         tail = json.loads(frame.tail.decode("utf-8").strip(" \t\r\n\x00"))
     except (ValueError, UnicodeDecodeError):
         tail = None
     ids = None
     if frame.frame_type == ord("I") and frame.width * frame.height:
-        room, _ = mapimg.decode_cells(frame.pixels, mapimg.layout_for(tail if isinstance(tail, dict) else {}))
+        room, _ = mapimg.decode_cells(frame.pixels,
+                                      layout or mapimg.layout_for(tail if isinstance(tail, dict) else {}, frame))
         # a docked robot's frame after a map edit has no room pixels but a full cleanset: rooms come from the tail
         ids = {i for i in set(room) if 1 <= i <= 63} or None
     model = decode(tail, ids)

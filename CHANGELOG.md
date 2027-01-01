@@ -2,6 +2,97 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.25
+
+All three changes are from @Molier, thank you.
+
+The dashboard card (0.1.35) fetches the robot's saved maps by itself, so `plan:` in its config is no longer needed. With more than one saved map it shows a button per floor, and each past clean appears on the map it was made on. Rooms and zones can be picked on the robot's own floor only. A `plan:` you already have keeps working. ([PR #90](https://github.com/JustAnotherPU/mova-local-ha/pull/90))
+
+The photo export now also fetches the photos of the ten newest cleans when the live map no longer has them. More than 30 new photos come in several passes, one after the other. Photos of past cleans are only stored: they send no event and do not become the last photo. ([PR #83](https://github.com/JustAnotherPU/mova-local-ha/pull/83))
+
+On a weak Wi-Fi link the add-on waits 60 seconds longer before it drops the robot's silent video connection. The log shows when that happens. ([PR #87](https://github.com/JustAnotherPU/mova-local-ha/pull/87))
+
+To update the card: copy `card/mova-glass-card.js` again, change `?v=` to 0.1.35, copy the new `docs/ha/mova_map_path.yaml` to `/config/packages/` and reload "RESTful commands". Without the new package the card still needs `plan:`.
+
+## 0.3.24
+
+Real-time video that starts slowly or not at all is fixed on the MOVA V50 Ultra. The robot answers a video connection only when our address name, which depends on the network port, sorts before its own. The add-on used a random port, and the robot takes a new one after each restart of the add-on, so video could be fast one time and dead the next. The add-on now picks a port the robot answers. Voice messages use the same connection. Other models with this video system may gain from it too, but only the V50 Ultra is tested ([#77](https://github.com/JustAnotherPU/mova-local-ha/issues/77)).
+
+The dashboard card (0.1.34) shows what a clean found: objects with their photo, spots the robot could not reach, the dirt map and the suction level. A button beside the map turns these layers on and off. Copy `docs/ha/mova_map_path.yaml` to Home Assistant again, because the card needs its two new commands. Thanks to @Molier ([PR #84](https://github.com/JustAnotherPU/mova-local-ha/pull/84)).
+
+The card's Care tab can reset the counter of a part after you cleaned or replaced it. It shows the button only for the parts whose `button.<name>_reset_...` entity you enabled in Home Assistant, and asks for a second tap. Thanks to @mbrouwer ([PR #91](https://github.com/JustAnotherPU/mova-local-ha/pull/91)).
+
+Also from @Molier:
+
+- When the robot is lost and opens a temporary map, its position and room are left out instead of drawn in the wrong place ([PR #85](https://github.com/JustAnotherPU/mova-local-ha/pull/85)).
+- Rooms you hid are gone from the camera picture and from the areas Home Assistant offers. A room clean skips them and cleans the others ([PR #86](https://github.com/JustAnotherPU/mova-local-ha/pull/86)).
+- New option `live_max_minutes`, off by default: ends real-time video after that many minutes, so a forgotten browser tab does not keep the camera on ([PR #88](https://github.com/JustAnotherPU/mova-local-ha/pull/88)).
+- Commands, clips and photo uploads get more time on weak Wi-Fi, and a status read that timed out is tried once more. A command to a robot that does not answer now fails after 20 seconds, where it was 8 ([PR #89](https://github.com/JustAnotherPU/mova-local-ha/pull/89)).
+
+## 0.3.23
+
+With several robots, the map page has a robot picker, and edits, schedules, shortcuts and backups go to the robot you picked. The same routes take `?robot=<device_name>`; `/api/state` lists the names. A name or a route that does not fit is refused and never falls back to the first robot ([#55](https://github.com/JustAnotherPU/mova-local-ha/issues/55)). Tested with two simulated robots only.
+
+You can list, create, change, switch and delete cleaning schedules on the map page and in the glass card (0.1.33). The card needs the package `docs/ha/mova_schedules.yaml`. Changing a schedule keeps its hidden mop settings, and one made on another map is refused until you select that map. Thanks to @seasox ([PR #79](https://github.com/JustAnotherPU/mova-local-ha/pull/79)).
+
+New option `map_clean`, off by default: a second map camera without the floor that lidar draws behind mirrors and windows. Thanks to @DastardlyDino ([PR #71](https://github.com/JustAnotherPU/mova-local-ha/pull/71)).
+
+Thanks to @gdamms ([PR #78](https://github.com/JustAnotherPU/mova-local-ha/pull/78)):
+
+- A robot that waits on its dock with `waiting_for_task` counts as docked on the setup page.
+- The setup page's restart button works in plain Docker.
+- `sensor.<name>_washing_what` tells a base cleaning from a mop wash.
+
+The docs name the address of Dreame's sound-package list for the EU. Thanks to @Molier ([PR #35](https://github.com/JustAnotherPU/mova-local-ha/pull/35)).
+
+Real-time video keeps the camera open for 20 seconds after the last viewer leaves or a start gets no video. The next request goes on with the same camera session, where before the robot had to start again. This should help the slow and failed starts on the X50 Ultra, but nobody has tried it on one yet ([#77](https://github.com/JustAnotherPU/mova-local-ha/issues/77)). The log also says how long the camera was closed before a slow start.
+
+Known limit: the Dreame L40 Ultra AE on firmware 4.3.9_1686 still does not connect. It drops the connection right after TLS, most likely because it wants the vendor server's host name in the certificate, which the add-on cannot provide. The setup page and the README now say so ([#68](https://github.com/JustAnotherPU/mova-local-ha/issues/68)).
+
+## 0.3.22
+
+The map editor can move and resize zones, walls and other shapes already on the map. Changes wait on the page until you press one button that sends them all. The page also shows the real error when it cannot read the saved maps ([#49](https://github.com/JustAnotherPU/mova-local-ha/issues/49)). A furniture item can get another width and depth, from half to twice its normal size ([#81](https://github.com/JustAnotherPU/mova-local-ha/issues/81)).
+
+The dashboard card draws the robot's path and obstacles while it cleans, and can show past cleans. Thanks to @PetervdPerk ([PR #60](https://github.com/JustAnotherPU/mova-local-ha/pull/60), [#54](https://github.com/JustAnotherPU/mova-local-ha/issues/54)).
+
+New entities:
+
+- `select.<name>_selected_map`: the map the robot uses, when more than one is saved ([#81](https://github.com/JustAnotherPU/mova-local-ha/issues/81)). It refuses to switch during a clean.
+- `sensor.<name>_scale_inhibitor_time_left`: hours left on the antiscalant, on robots that report it ([#81](https://github.com/JustAnotherPU/mova-local-ha/issues/81)).
+- `sensor.<name>_obstacles`: how many obstacles the live map holds, with the list as an attribute. It appears after the first live map from the robot ([#21](https://github.com/JustAnotherPU/mova-local-ha/issues/21)).
+
+The dashboard card (0.1.32) has the mop washing settings on its Care tab: on or off, how often, and after what area or time ([#81](https://github.com/JustAnotherPU/mova-local-ha/issues/81)). Rooms you deleted or hid no longer trigger "Plan out of date" ([#69](https://github.com/JustAnotherPU/mova-local-ha/issues/69)).
+
+The Dreame L50 Pro Ultra gets the options its own app shows. Thanks to @gdamms ([PR #67](https://github.com/JustAnotherPU/mova-local-ha/pull/67)). The MOVA E40 Ultra and E30 Ultra and the Dreame X40 Master get the `intensive` and `deep` routes while mopping ([#29](https://github.com/JustAnotherPU/mova-local-ha/issues/29), [#52](https://github.com/JustAnotherPU/mova-local-ha/issues/52)). If you have one of these three, please say in the issue whether the robot follows them.
+
+Real-time video can use the robot's own `tx` licence when its secret is too short for a licence switch, as on the S70 Ultra Roller and the X50 Ultra Complete. Turn on `hub_stock_licence`; the add-on then never sends the robot a licence. Thanks to @mbrouwer and @dominikprucha ([PR #75](https://github.com/JustAnotherPU/mova-local-ha/pull/75), [#15](https://github.com/JustAnotherPU/mova-local-ha/issues/15)).
+
+The integration API can have its own certificate (`api_tls_cert_file`, `api_tls_key_file`), so the Tasshack integration needs no TLS patch after an update. Thanks to @TheEvilCoder42 ([PR #80](https://github.com/JustAnotherPU/mova-local-ha/pull/80), [#42](https://github.com/JustAnotherPU/mova-local-ha/issues/42)).
+
+The add-on's page in Home Assistant no longer depends on port 8099: the Supervisor picks a free port ([#32](https://github.com/JustAnotherPU/mova-local-ha/issues/32)). `web_port` is still 8099 for camera streams and local requests; if another add-on uses 8099, change it and the page keeps working.
+
+Merged earlier and released now, with thanks to the authors:
+
+- A property read that fails is tried again after 15 seconds; it used to wait up to 5 minutes. By @PetervdPerk ([PR #53](https://github.com/JustAnotherPU/mova-local-ha/pull/53)).
+- Two dashboard cards in `card/`: the glass card, and a one-screen card built around a drawing of the dock ([PR #73](https://github.com/JustAnotherPU/mova-local-ha/pull/73)).
+- Mop Pad Humidity works on robots without property 28.1, such as the L10 Ultra ([PR #24](https://github.com/JustAnotherPU/mova-local-ha/pull/24)).
+- Push-to-talk works on Dreame robots ([PR #57](https://github.com/JustAnotherPU/mova-local-ha/pull/57)).
+- "Mop after Vac" schedules made in the vendor app are accepted ([PR #66](https://github.com/JustAnotherPU/mova-local-ha/pull/66)).
+- Photo export also starts when the robot waits on the dock with `waiting_for_task` ([PR #41](https://github.com/JustAnotherPU/mova-local-ha/pull/41)).
+- The spoken-reply language is read when the robot connects ([PR #33](https://github.com/JustAnotherPU/mova-local-ha/pull/33)), and damaged pet GIFs are no longer saved to the album ([PR #36](https://github.com/JustAnotherPU/mova-local-ha/pull/36)).
+- The setup check names the Dreame DNS fallbacks to block ([PR #34](https://github.com/JustAnotherPU/mova-local-ha/pull/34)), and the built-in DNS answers the name newer Tasshack versions use ([PR #59](https://github.com/JustAnotherPU/mova-local-ha/pull/59)).
+- The Docker image starts video faster because its bytecode is compiled in advance ([PR #58](https://github.com/JustAnotherPU/mova-local-ha/pull/58)).
+
+The setup page's room and state answers name the robot, which helps with several robots; the map page still edits the first robot only ([#55](https://github.com/JustAnotherPU/mova-local-ha/issues/55)). When a robot closes the connection right after TLS, the log says it may have refused the certificate ([#68](https://github.com/JustAnotherPU/mova-local-ha/issues/68), [#40](https://github.com/JustAnotherPU/mova-local-ha/issues/40)). With debug logging on, near-live clips log how the robot answered each step ([#47](https://github.com/JustAnotherPU/mova-local-ha/issues/47), [#70](https://github.com/JustAnotherPU/mova-local-ha/issues/70)).
+
+## 0.3.21
+
+This version was not published on its own; 0.3.22 includes it.
+
+When live video does not start, the error names Do Not Disturb only while one of the robot's Do Not Disturb periods covers the current time. Otherwise it says the robot's video service did not answer in time. Outside Do Not Disturb, a V50 can stay silent for more than 27 seconds after the camera starts, and the old message blamed Do Not Disturb for that too.
+
+The add-on now restarts itself when live video keeps failing: after 3 slow or failed starts in a row that end on a failure, at most once every 30 minutes and 3 times a day. On a MOVA V50, one reconnect of the robot's video service left starts taking 12 to 28 seconds, or failing, for 50 minutes, and only an add-on restart fixed it. This only happens under Home Assistant (it goes through the Supervisor), and never while someone is watching. The log says when it happens and why. Details in docs/VIDEO.md §5.7.
+
 ## 0.3.20
 
 After a licence switch or rollback, the setup page now reads back the licence the robot runs and says when the robot kept its old one. Some models accept the switch without an error and stay on `ali`, so their real-time video cannot start: the P10 Pro Ultra ([#23](https://github.com/JustAnotherPU/mova-local-ha/issues/23)) and the US X50 ([#2](https://github.com/JustAnotherPU/mova-local-ha/issues/2)). The page used to show the new licence as active anyway.

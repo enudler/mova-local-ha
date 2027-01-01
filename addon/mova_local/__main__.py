@@ -17,7 +17,8 @@ Setup routes (peer class "ingress", provider SetupRoutes):
                                 every PREFLIGHT_PERIOD s. Port results of the listeners this process holds come from
                                 the check made before they bound (a re-check would read "in_use").
     POST /api/setup/restart     {} -> 200 {"ok": true, "restarting": true}; the Supervisor restarts this add-on a moment
-                                after the answer went out. 503 without SUPERVISOR_TOKEN.
+                                after the answer went out. In plain Docker (MOVA_LOCAL_STANDALONE=1) the process ends itself
+                                and the restart policy starts it again. Otherwise 503 without SUPERVISOR_TOKEN.
     POST /api/map/request       {} -> 6/1 through ctx.call, docked too (the built-in request_map skips docked); the
                                 reply's I-frame (extras._iframe) becomes forward.live and ctx.map. 502 without one.
 """
@@ -54,6 +55,7 @@ log = logging.getLogger(__name__)
 
 SUPERVISOR = "http://supervisor"  # Supervisor REST API (hassio_api); tests point it at a fake
 SUPERVISOR_TIMEOUT = 10.0
+INGRESS_RETRY = 10.0  # seconds between two asks for the ingress port
 RESTART_DELAY = 0.5  # s: the answer goes out before the Supervisor stops this process
 PREFLIGHT_PERIOD = 10.0
 EDIT_REFRESH_DELAY = 2.0  # [inferred]: s after a 6/2 reply, so the frame asked for shows the edit
@@ -79,17 +81,23 @@ def binds(cfg, host):
 def dns_names(cfg):
     names = [f"{cfg.robot_shard}.mt.{cfg.region}.{cfg.api_domain}"]
     if cfg.integration_api:
-        names.append(f"{cfg.region}.{cfg.api_domain}")
+        names += integration_names(cfg)
     if cfg.hub and cfg.tx_product_key:
         names += [f"{cfg.tx_product_key.lower()}.ap-bangkok.iothub.tencentdevices.com", *STUN_NAMES, GATEWAY_NAME]
     return names
 
 
+def integration_names(cfg):
+    """The API name, and the name Tasshack v2.0.4+ connects its MQTT client to (it keeps only the port of bindDomain)."""
+    return [f"{cfg.region}.{cfg.api_domain}", f"app.mt.{cfg.region}.{cfg.api_domain}"]
+
+
 def dns_overrides(cfg):
-    """The API name answers `integration_host`: that option exists because Home Assistant cannot reach advertise_host."""
+    """The integration's names answer `integration_host`: that option exists because Home Assistant cannot reach
+    advertise_host."""
     if not (cfg.integration_api and cfg.integration_host):
         return {}
-    return {f"{cfg.region}.{cfg.api_domain}": cfg.integration_host}
+    return {name: cfg.integration_host for name in integration_names(cfg)}
 
 
 def hub_bind_ip(cfg):
@@ -124,6 +132,21 @@ def _token():
     return token if say.TOKEN.fullmatch(token) else None
 
 
+async def supervisor_restart():
+    """Ask the Supervisor to restart this add-on (setup page, camera self-heal). Never logs the token."""
+    token = _token()
+    if token is None:
+        log.warning("restart through the Supervisor not asked: no Supervisor token")
+        return
+    try:
+        status, _ = await asyncio.wait_for(say.fetch(
+            "POST", SUPERVISOR + "/addons/self/restart", b"", {"Authorization": f"Bearer {token}"}),
+            SUPERVISOR_TIMEOUT)
+        (log.info if status == 200 else log.warning)("restart asked of the Supervisor: %d", status)
+    except (*say.ERRORS, TimeoutError) as e:
+        log.warning("restart through the Supervisor failed: %s", type(e).__name__)
+
+
 async def supervisor_get(path):
     """data of a Supervisor GET, or None (no token, error, not 200). Never logs the token or the body."""
     token = _token()
@@ -137,6 +160,25 @@ async def supervisor_get(path):
         log.warning("Supervisor %s failed: %s", path, type(e).__name__)
         return None
     return data if isinstance(data, dict) else None
+
+
+async def open_ingress(app, hosts, web_port, serve):
+    """Open the page on the port the Supervisor picked for ingress (`ingress_port: 0`). Asks until it is known: without
+    it the add-on's page does not open. An older config.yaml may still say 8099; web_port then answers already."""
+    while True:
+        port = (await supervisor_get("/addons/self/info") or {}).get("ingress_port")
+        if type(port) is int and 0 < port < 65536:
+            if port == web_port:
+                return
+            try:
+                app.ingress = await serve(hosts, port)
+                log.info("ingress page on port %d", port)
+                return
+            except OSError as e:
+                log.warning("ingress port %d not opened: %s", port, type(e).__name__)
+        else:
+            log.warning("the Supervisor gave no ingress port: the page cannot open yet, asking again")
+        await asyncio.sleep(INGRESS_RETRY)
 
 
 def _resolves(host):
@@ -228,6 +270,18 @@ async def request_frame(app, key):
     if frame is not None:
         app.take_frame(frame)
     return frame
+
+
+def map_request(app):
+    """The POST /api/map/request handler of one robot (app: the app, or an extra robot's namespace)."""
+    async def handler(ctx, req, body):
+        if body:
+            return 400, {"ok": False, "error": "send {}"}, {}
+        frame = await request_frame(app, ("map_request",))
+        if frame is None:
+            return 502, {"ok": False, "error": "the robot sent no map frame"}, {}
+        return 200, {"ok": True, "map_id": frame.map_id, "frame_id": frame.frame_id}, {}
+    return handler
 
 
 # ---------------------------------------------------------------- preflight adapters (O1)
@@ -359,7 +413,8 @@ async def run_preflight(app):
         advertise_host=cfg.advertise_host, broker_port=cfg.broker_port, vendor_port=cfg.vendor_broker_port,
         entity_id_check=cfg.entity_id_check, ports=[p for p in app.ports if (p[0], p[1]) not in app.held],
         bind_host=cfg.bind_host, dns_names=dns_names(cfg), dns_overrides=dns_overrides(cfg), cert_file=cfg.tls_cert_file,
-        key_file=cfg.tls_key_file, resolver=cfg.dns_check_resolver or None, vendor=cfg.vendor,
+        key_file=cfg.tls_key_file, api_cert_file=cfg.api_tls_cert_file if cfg.integration_api else "",
+        api_key_file=cfg.api_tls_key_file, resolver=cfg.dns_check_resolver or None, vendor=cfg.vendor,
         broker_stats=None if app.setup_mode else BrokerStats(app), mqtt_probe=mqtt_probe(cfg),
         entity_owner=entity_owners(app), hub=HubCheck(app) if app.hub is not None else None)
     busy = app.camera.viewers > 0
@@ -386,7 +441,7 @@ class SetupRoutes:
         self._tasks = set()
         self.routes = {("GET", "/api/setup/preflight"): (self._preflight, "ingress"),
                        ("POST", "/api/setup/restart"): (self._restart, "ingress"),
-                       ("POST", "/api/map/request"): (self._map_request, "ingress")}
+                       ("POST", "/api/map/request"): (map_request(app), "ingress")}
 
     def configs(self, ctx):
         return ()
@@ -403,30 +458,21 @@ class SetupRoutes:
         return 200, {"ok": True, "checks": self.results, "dns_names": dns_names(self.app.cfg),
                      "dns_overrides": dns_overrides(self.app.cfg)}, {}
 
-    async def _map_request(self, ctx, req, body):
-        if body:
-            return 400, {"ok": False, "error": "send {}"}, {}
-        frame = await request_frame(self.app, ("map_request",))
-        if frame is None:
-            return 502, {"ok": False, "error": "the robot sent no map frame"}, {}
-        return 200, {"ok": True, "map_id": frame.map_id, "frame_id": frame.frame_id}, {}
-
     async def _restart(self, ctx, req, body):
         if body:
             return 400, {"ok": False, "error": "send {}"}, {}
         token = _token()
+        if token is None and os.environ.get("MOVA_LOCAL_STANDALONE") == "1":
+            # plain Docker: the container's restart policy starts it again
+            asyncio.get_running_loop().call_later(RESTART_DELAY, os.kill, os.getpid(), signal.SIGTERM)
+            log.info("restart requested from the setup page")
+            return 200, {"ok": True, "restarting": True}, {}
         if token is None:
             return 503, {"ok": False, "error": "no Supervisor token: restart the add-on from its page"}, {}
 
         async def later():
             await asyncio.sleep(RESTART_DELAY)
-            try:
-                status, _ = await asyncio.wait_for(say.fetch(
-                    "POST", SUPERVISOR + "/addons/self/restart", b"", {"Authorization": f"Bearer {token}"}),
-                    SUPERVISOR_TIMEOUT)
-                log.info("restart asked of the Supervisor: %d", status)
-            except (*say.ERRORS, TimeoutError) as e:
-                log.warning("restart through the Supervisor failed: %s", type(e).__name__)
+            await supervisor_restart()
         task = asyncio.get_running_loop().create_task(later())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -439,14 +485,14 @@ class SetupRoutes:
 async def start_hub(cfg, bind, state=""):
     """hub.start_embedded with the add-on options; never raises (a bad option shows as a failed status)."""
     try:
-        secret = hub.decode_secret(cfg.tx_device_secret)
+        secret = hub.decode_secret(cfg.tx_device_secret, cfg.hub_stock_licence)
     except hub.HubConfigError:
         secret = b""  # start_embedded then fails by name ("secret"), never by value
     hcfg = hub.HubConfig(product_key=cfg.tx_product_key, device_name=cfg.tx_device_name, device_secret_file="",
                          stun_ips=[cfg.advertise_host], device_ip=cfg.device_ip, passthrough=cfg.hub_passthrough,
                          log_level=cfg.log_level, xp2p_from_stun=cfg.vendor == "dreame",
                          gateway=cfg.hub_gateway, gateway_port=cfg.hub_gateway_port, gateway_state=state,
-                         bind_ip=hub_bind_ip(cfg))
+                         bind_ip=hub_bind_ip(cfg), stock_licence=cfg.hub_stock_licence)
     return await hub.start_embedded(hcfg, secret, mqtt_host=bind)
 
 
@@ -508,7 +554,7 @@ def robot_store(root, cfg):
 
 def _extra_robot(app, cfg, store, setup_mode):
     """One extra robot's parts on its own BrokerView of the shared broker: robot, map, uploads, every provider that
-    gives Home Assistant entities, photo export. The ingress pages, the hub, the album export, TTS and the integration
+    gives Home Assistant entities, the map page's routes, photo export. The setup page, the hub, the album export, TTS and the integration
     API stay with the first robot (config.robot_configs)."""
     did = cfg.device_id or store.did()  # R7: configured, else persisted on first sight
     broker = app.broker.add_robot(did, cfg.device_ip, learn_did=None if cfg.device_id else store.set_did)
@@ -518,24 +564,28 @@ def _extra_robot(app, cfg, store, setup_mode):
     robot.firmware, robot.remember_firmware = store.last_firmware() or None, store.remember_firmware
     store.firmware = lambda: robot.firmware  # R22: pwd_proven holds for this firmware only
     camera = Camera(robot, store, cfg.camera_pin, cfg.rt_url)
-    forward = Forward(broker, store, cfg.device_uid, cfg.device_model, cfg.region)
+    forward = Forward(broker, store, cfg.device_uid, cfg.device_model, cfg.region, robot.cache)
     robot.on_properties(forward.push_properties)
     robot.on_event(store.append_event)
+    robot.on_event(forward.on_event)
     vault = mapvault.Vault(store)
     sel = functools.partial(rooms.selected_map_id, forward.saved_map_file)
     model = functools.partial(rooms.selected_model, forward.saved_map_file)
     edit = mapedit.MapEdit(guard, store, vault, forward.saved_map_file, lambda: forward.live, cfg.advertise_host,
                            cfg.upload_http_port, destructive_enabled=cfg.map_destructive)
-    # start()'s providers in the same order (on a shared suffix the first provider wins), without the ingress ones
+    # start()'s providers in the same order (on a shared suffix the first provider wins), without the setup ones
     providers = [
         tasks.Tasks(),
         station.Station(robot, store),
-        settings.Settings(),
+        settings.Settings(cfg.device_model),
         robot_gallery := gallery.Gallery(store, forward.saved_map_file, cfg.obstacle_photos),
-        rooms.Rooms(store, sel, model),
+        rooms.Rooms(store, sel, model, cfg.device_name),
         edit,
+        page := map_page.MapPage(forward.saved_map_file, lambda: forward.live, lambda: edit.destructive_enabled,
+                                 forward, robot_gallery, cfg.device_name),  # served as ?robot=<device_name> (#55)
         shortcuts.Shortcuts(guard, store, sel, model),
         cruise.Cruise(sel),
+        extras.Schedules(sel),
         FillLight(camera),
         teasepet.TeasePet(),
         takephoto.TakePhoto(camera, lambda: robot.connected_at, None),
@@ -543,6 +593,7 @@ def _extra_robot(app, cfg, store, setup_mode):
     robot.providers = tuple(providers)
     x = SimpleNamespace(cfg=cfg, store=store, broker=broker, guard=guard, robot=robot, camera=camera, forward=forward,
                         ctx=MapContext(robot, providers), discovery=None, photo_export=None)
+    page.routes["POST", "/api/map/request"] = map_request(x), "ingress"
     take_frame = _live_map(x, forward, broker, app.tasks)
     x.uploads_handler = uploads.Uploads(store, cfg.device_ip, vault=vault, on_frame=take_frame)
     x.extras = extras.Extras(robot, store, map_id=sel)
@@ -582,6 +633,12 @@ async def start(cfg, root, host=None):
         log.warning("entity_id_check is off: entity ids are published without asking Home Assistant (E13)")
     setup_mode = not (cfg.tls_cert_file and cfg.tls_key_file)
     tls = None if setup_mode else tls_context(cfg.tls_cert_file, cfg.tls_key_file)  # raises before anything listens
+    api_tls = tls
+    if not setup_mode and cfg.integration_api and cfg.api_tls_cert_file:
+        try:
+            api_tls = tls_context(cfg.api_tls_cert_file, cfg.api_tls_key_file)
+        except OSError as e:  # ssl.SSLError is one too; its own text names no option
+            raise config.ConfigError(f"api_tls_cert_file, api_tls_key_file: cannot be loaded ({type(e).__name__})") from None
     if not cfg.advertise_host:
         cfg = dataclasses.replace(cfg, advertise_host=await find_advertise_host())
         log.info("advertise_host not set: using %s (confirm it on the setup page)", cfg.advertise_host or "none")
@@ -602,7 +659,7 @@ async def start(cfg, root, host=None):
     where = binds(cfg, host)
     app = SimpleNamespace(cfg=cfg, store=store, setup_mode=setup_mode, hub=None, dns=None, dns_error=None,
                           api_server=None, uploads=None, uploads_handler=None, discovery=None, robot_peer=None,
-                          held=set(), tasks=set(), photo_export=None, album=None, take_photo=None)
+                          held=set(), tasks=set(), ingress=None, photo_export=None, album=None, take_photo=None)
     app.ports = port_list(cfg, setup_mode)
     app.port_results = await preflight.check_ports(app.ports)  # O1: before our own listeners hold them
 
@@ -615,12 +672,15 @@ async def start(cfg, root, host=None):
     app.robot = robot = Robot(broker, guard, cfg)
     robot.firmware, robot.remember_firmware = store.last_firmware() or cfg.robot_firmware or None, store.remember_firmware
     store.firmware = lambda: robot.firmware  # R22: pwd_proven holds for this firmware only
-    app.camera = camera = Camera(robot, store, cfg.camera_pin, cfg.rt_url)  # checks rt_url before anything listens
+    app.camera = camera = Camera(robot, store, cfg.camera_pin, cfg.rt_url,  # checks rt_url before anything listens
+                                 live_max_minutes=cfg.live_max_minutes)
+    camera.heal = supervisor_restart if _token() else None  # Docker: no Supervisor, no self-heal
     if cfg.vendor == "dreame" and cfg.tx_product_key and cfg.tx_device_name:
         camera.tx_channel = f"{cfg.tx_product_key}/{cfg.tx_device_name}"
-    app.forward = forward = Forward(broker, store, cfg.device_uid, cfg.device_model, cfg.region)
+    app.forward = forward = Forward(broker, store, cfg.device_uid, cfg.device_model, cfg.region, robot.cache)
     robot.on_properties(forward.push_properties)
     robot.on_event(store.append_event)  # the one place events are persisted (HA-INTEGRATION §6)
+    robot.on_event(forward.on_event)
     vault = mapvault.Vault(store)
     app.setup_routes = SetupRoutes(app)
     sel = functools.partial(rooms.selected_map_id, forward.saved_map_file)  # selected map id (PLAN3 slice B)
@@ -629,16 +689,19 @@ async def start(cfg, root, host=None):
     providers = [
         tasks.Tasks(),
         station.Station(robot, store),  # before settings: on a shared suffix the first provider wins (provider.py)
-        settings.Settings(),
+        settings.Settings(cfg.device_model),
         app_gallery := gallery.Gallery(store, forward.saved_map_file, cfg.obstacle_photos),
-        rooms.Rooms(store, sel, functools.partial(rooms.selected_model, forward.saved_map_file)),  # nsm: map id, /9
+        rooms.Rooms(store, sel, functools.partial(rooms.selected_model, forward.saved_map_file),  # nsm: map id, /9
+                    cfg.device_name),
         edit,
         onboard.Onboard(store, options, camera=camera),  # the camera PIN routes (PLAN3 slice D)
         app.setup_routes,
         setup_page.SetupPage(),  # O4: "/", "/setup", "/setup.css", "/setup.js" (ingress)
-        map_page.MapPage(forward.saved_map_file, lambda: forward.live, lambda: edit.destructive_enabled),  # F8
+        map_page.MapPage(forward.saved_map_file, lambda: forward.live, lambda: edit.destructive_enabled, forward,
+                         app_gallery, cfg.device_name),  # F8
         shortcuts.Shortcuts(guard, store, sel, functools.partial(rooms.selected_model, forward.saved_map_file)),  # PLAN3: shortcut edits (4/8), cruise schedules (8.5)
         cruise.Cruise(sel),
+        extras.Schedules(sel),  # GET /api/schedules for the map page (8.2)
         FillLight(camera),  # PLAN3: fill light (10001/3), tease-pet sounds (7/2)
         teasepet.TeasePet(),
     ]
@@ -670,7 +733,7 @@ async def start(cfg, root, host=None):
         await broker.start(where["broker"], cfg.broker_port, tls)  # R11: listen on the robot's port directly
         app.held.add((cfg.broker_port, "tcp"))
         if cfg.integration_api:  # C3: no 13267 while it is off
-            app.api_server = await cloud_api.serve(where["api"], cfg.api_port, app.api, tls)
+            app.api_server = await cloud_api.serve(where["api"], cfg.api_port, app.api, api_tls)
             app.held.add((cfg.api_port, "tcp"))
         app.uploads_handler = uploads.Uploads(store, cfg.device_ip, vault=vault, on_frame=take_frame)
         app.uploads_router = uploads.Router(app.uploads_handler)
@@ -707,8 +770,10 @@ async def start(cfg, root, host=None):
     elif app.album is not None:
         log.warning("album_export needs photo_export on (and a TLS pair): album export is not running")
 
+    robots = {cfg.device_name: None, **{x.cfg.device_name: (x.ctx, x.extras) for x in app.extra}}
+
     def state():
-        return {**robot.state(), "setup_mode": setup_mode,
+        return {**robot.state(), "robot": cfg.device_name, "robots": list(robots), "setup_mode": setup_mode,
                 "photo_export": app.photo_export.status() if app.photo_export is not None else None,
                 "album_export": app.album.status() if app.album is not None and app.album.sink is not None else None,
                 "take_photo": app.take_photo.status() if app.take_photo is not None else None,
@@ -717,10 +782,18 @@ async def start(cfg, root, host=None):
                                                      "seen": app.dns.seen() if app.dns is not None else []}}
     # the debug endpoint gets robot.call with the DEBUG origin fixed here, never the broker (RULES §4).
     # inferred: a debug get is one raw call (no blocks of 12, no cache update, no push to the integration)
-    app.web = await web.serve(where["web"], cfg.web_port, state,
-                              lambda method, params: robot.call(method, params, web.COMMAND_TIMEOUT, DEBUG),
-                              camera, app.extras, app.say, forward.saved_map_file, ctx=ctx, device_ip=cfg.device_ip)
+    def serve_page(hosts, port):
+        return web.serve(hosts, port, state,
+                         lambda method, params: robot.call(method, params, web.COMMAND_TIMEOUT, DEBUG),
+                         camera, app.extras, app.say, forward.saved_map_file, ctx=ctx, device_ip=cfg.device_ip,
+                         robots=robots)
+    app.web = await serve_page(where["web"], cfg.web_port)
     app.held.add((cfg.web_port, "tcp"))
+    if host is None and web.SUPERVISOR_GATEWAY in where["web"]:
+        task = asyncio.get_running_loop().create_task(
+            open_ingress(app, [web.SUPERVISOR_GATEWAY], cfg.web_port, serve_page))
+        app.tasks.add(task)
+        task.add_done_callback(app.tasks.discard)
     if cfg.mqtt_host and not setup_mode:  # RULES §2: empty = no discovery entities
         app.discovery = Discovery(cfg, broker, robot, store, app.extras, voices.Voices(robot, cfg), forward, ctx=ctx,
                                   photos=app.photo_export)
@@ -751,7 +824,7 @@ async def stop(app):
     for task in list(app.tasks):
         task.cancel()
     await asyncio.gather(*app.tasks, return_exceptions=True)
-    for server in (app.web, app.uploads, app.api_server):
+    for server in (app.web, app.ingress, app.uploads, app.api_server):
         if server is not None:
             await httpd.stop(server)
     if app.hub is not None:

@@ -1,7 +1,7 @@
 # Dreame X50 Ultra, fully local: what this fork's owner did
 
 A field report from one home: a Dreame X50 Ultra (`dreame.vacuum.r9538h`, region sg, firmware 4.3.9_3603)
-taken off the vendor cloud and run from Home Assistant OS with this add-on (0.3.20). Addresses, keys, the PIN,
+taken off the vendor cloud and run from Home Assistant OS with this add-on (0.3.25). Addresses, keys, the PIN,
 the floor plan and vendor pictures are deliberately not in this repo.
 
 ## 1. Robot to add-on
@@ -25,9 +25,7 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
 
 - `vacuum.send_command` `clean_segment` `{"segments":[ids],"repeats":1}` cleans rooms.
 - `clean_zone` `{"zones":[[x0,y0,x1,y1]],"repeats":1}` cleans a rectangle (each side over 100 mm).
-- `goto` does nothing on this robot (task `cruising_point` ends in ~40 s without travelling). To send the robot
-  to a spot: a 40 cm `clean_zone` there, wait for `sensor.<p>_current_room`, then `vacuum.pause`.
-  In a mopping mode it washes the pads for minutes before leaving: switch to `sweeping` first.
+- `goto` `{"x":..,"y":..}` drives to a point and stops there. It does not return to the dock.
 - Dashboard: this repo's `mova-glass-card`, plus PiotrMachowski's `xiaomi-vacuum-map-card`
   (`vacuum_platform: send_command`) for drag-a-rectangle zones.
 
@@ -41,27 +39,25 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
 - Home Assistant camera: a Generic Camera with `http://127.0.0.1:8099/api/live/rt.flv` (loopback is allowed;
   the Supervisor bridge address was refused here).
 - Near-live and real time exclude each other: any dashboard showing the near-live camera makes real time answer 409.
+- Talk on this Dreame is in the official add-on since 0.3.22. It needs `docs/ha/mova_drive_audio.yaml` and a browser on the https address.
 
 ## 5. Changes on the `x50-local` branch
 
-- **Talk on Dreame robots** (`mova_local/hub/talk.py`, `hub/__init__.py`): the hub's `/talk` asked the broker for
-  the robot's xp2p info, which Dreame robots never publish, so every talk ended in
-  `503 no xp2p info from the robot yet`. It now uses the same STUN-built info as `/live.flv`.
-  Compiles; **not yet tried on the robot**. `hub_gateway: on` did not supply the info either.
+- **Live map uploads** (`mova_local/uploads.py`): mid-clean this robot can stop the 6.1 pushes and upload every
+  live frame, including P-frames, about once every 3 s. The official add-on keeps only an uploaded I-frame, so
+  the position then updates about once a minute. This branch keeps the uploaded P-frames too.
 - **Job path** (`mova_local/gallery.py`): `GET /api/gallery/history_path?n=<n>` returns `{time, tr}` from the
   robot's own record of job n (newest first). `tr` is the whole path in robot mm: `W<x>,<y>` starts a stroke at
-  an absolute point, `L<dx>,<dy>` steps from the previous point (about 5 cm apart). The recorder's
-  `vacuum_position` comes only once a minute while the robot cleans, so lines drawn from it are not its route.
-- **Card** (`card/mova-glass-card.js`), a personal variant:
+  an absolute point, `L<dx>,<dy>` steps from the previous point (about 5 cm apart). The official
+  `GET /api/map/path?track=` serves the same clean thinned to 1500 points.
+- **Card** (`card/mova-glass-card.js`), a personal variant of 0.1.35:
   - station picture loaded from two files next to the card, `x50-black-docked.png` and `x50-black-away.png`
     (supply your own; the vendor's product pictures are not redistributed here);
   - clean and dirty water tanks hidden (the station is plumbed), detergent and dust bag as chips;
-  - the last job's path is rebuilt from Home Assistant's recorder (`camera.<p>_map` attribute
-    `vacuum_position`), because the add-on does not paint the cleaned area.
+  - a Go to button on the map: tap a spot, then Go here, which sends `goto`.
 
 ## 6. Home Assistant notes
 
-- Talk and listen in the card need `docs/ha/mova_drive_audio.yaml`, and a browser on the https address.
 - A cleaning report should wait for `sensor.<p>_task_status` = `completed` and require
   `sensor.<p>_cleaned_area` > 0 (the area resets about 75 s after `completed`), or zone drives send reports too.
   `vacuum.<p>` has no rooms attribute: track `sensor.<p>_current_room` during the job.
@@ -70,4 +66,4 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
 - Light and dark: the card follows Home Assistant's mode (day scene in light mode) unless its config pins
   `theme: day` or `theme: evening`. A dashboard skin that forces dark colours around the card should switch off
   in light mode as well.
-- The card has a wider phone layout (class `row`, 560 px and up) for unfolded foldables.
+- The official card already has a compact layout for an unfolded foldable. The older personal `row` layout is not carried forward.

@@ -717,6 +717,28 @@ def test_replace_keeps_the_kind(tls_files, tmp_path):
     run(go())
 
 
+def test_replace_keeps_the_map_and_the_settings_no_form_shows(tls_files, tmp_path):
+    house = "4-1-08:30-0111110-1-5-20-" + str(pack({"route": 1, "custom": 2, "mop_effect": 2, "mop_temp": 1,
+                                                    "suction": 1, "times": 1}, extras.MOP)) + "-0"
+    room = f"4-1-07:00-1111111-1-{MAP}-0-0-" + str(pack({**ROOM_FIELDS, "mop_effect": 2, "mop_temp": 1}, ROOM))
+    house_body = {**{k: decode(house)["settings"][k] for k in ("water", "times")}, "suction": 1, "route": 1,
+                  "clean_type": 2, "kind": "house", "days": [1, 2, 3, 4, 5], "enabled": True, "time": "10:00"}
+    room_body = {"time": "10:00", "days": list(range(7)), "enabled": True, "kind": "rooms", "rooms": [ROOM_ITEM]}
+
+    async def go():
+        async with app_ctx(tls_files, tmp_path) as (app, c, aport, _):
+            app.extras.rooms = lambda: {5, 6}
+            app.extras.map_id = lambda: MAP
+            for old, body in ((house, house_body), (room, room_body)):
+                new = old.replace("08:30", "10:00").replace("07:00", "10:00")
+                status, resp, cmds = await exchange(app, c, "schedule", {**body, "id": 4}, props(old), SET_OK, props(new))
+                assert status == 200 and sent(cmds[1]) == write(new)  # only the time changed
+            other = room.replace(f"-1-{MAP}-0-0-", "-1-5-0-0-")
+            status, resp, cmds = await exchange(app, c, "schedule", {**room_body, "id": 4}, props(other))
+            assert status == 409 and "map 5" in resp["error"] and len(cmds) == 1  # read only
+    run(go())
+
+
 def test_room_and_zone_entries_toggle_byte_for_byte(tls_files, tmp_path):
     async def go():
         async with app_ctx(tls_files, tmp_path) as (app, c, aport, _):
@@ -833,15 +855,38 @@ def test_cleangenius_schedule_create(tls_files, tmp_path):
     run(go())
 
 
+@pytest.mark.parametrize("room_ids, area", [([], "0"), ([5, 6], "5,6")])
+def test_cleangenius_mop_after_vac_create_and_replace(tls_files, tmp_path, room_ids, area):
+    async def go():
+        async with app_ctx(tls_files, tmp_path) as (app, c, aport, _):
+            app.extras.map_id = lambda: MAP
+            app.extras.rooms = lambda: {5, 6}
+            body = {**GENIUS, "time": "13:04", "enabled": False, "smart_clean_mode": 4, "room_ids": room_ids}
+            entry = f"11-0-13:04-0000000-0-{MAP}-0-{4 | 9 << 4}-{area}"
+            fresh = f"{S0};{entry}"
+            status, resp, cmds = await exchange(app, c, "schedule", body, props(S0), SET_OK, props(fresh))
+            assert status == 200 and [sent(x) for x in cmds] == [READ, write(entry), READ]
+            assert decode(resp["entry"])["settings"] == {"smart_clean_mode": 4, "turbidity": 1, "rooms": room_ids}
+
+            # Turning on Deep Cleaning leaves Mop after Vac and the selected rooms intact (#65).
+            deep = f"11-0-13:04-0000000-0-{MAP}-0-{4 | 10 << 4}-{area}"
+            status, resp, cmds = await exchange(app, c, "schedule", {**body, "id": 11, "turbidity": 2},
+                                                props(fresh), SET_OK, props(f"{S0};{deep}"))
+            assert status == 200 and [sent(x) for x in cmds] == [READ, write(deep), READ]
+            assert decode(resp["entry"])["settings"] == {"smart_clean_mode": 4, "turbidity": 2, "rooms": room_ids}
+    run(go())
+
+
 NEW_KIND_BAD = [
     {**SHORTCUT, "shortcut": 0}, {**SHORTCUT, "shortcut": 10000}, {**SHORTCUT, "shortcut": True},
     {**SHORTCUT, "shortcut": "33"}, {k: v for k, v in SHORTCUT.items() if k != "shortcut"}, {**SHORTCUT, "rooms": []},
-    {**GENIUS, "smart_clean_mode": 1}, {**GENIUS, "smart_clean_mode": 4}, {**GENIUS, "turbidity": 0},
-    {**GENIUS, "turbidity": 3}, {**GENIUS, "turbidity": True}, {**GENIUS, "room_ids": [0]},
+    {**GENIUS, "turbidity": 0}, {**GENIUS, "turbidity": 3}, {**GENIUS, "turbidity": True},
+    {**GENIUS, "room_ids": [0]},
     {**GENIUS, "room_ids": [256]}, {**GENIUS, "room_ids": [5, 5]}, {**GENIUS, "room_ids": "5"},
     {**GENIUS, "room_ids": list(range(1, 34))}, {k: v for k, v in GENIUS.items() if k != "room_ids"},
     {**GENIUS, "kind": "genius"},
-]
+] + [{**GENIUS, "smart_clean_mode": mode, "room_ids": rooms}
+     for rooms in ([], [5, 6]) for mode in (1, 5, "4", 4.0, True)]
 
 
 def test_shortcut_and_cleangenius_validation_is_400(tls_files, tmp_path):
@@ -855,3 +900,54 @@ def test_shortcut_and_cleangenius_validation_is_400(tls_files, tmp_path):
                 assert (status, resp["ok"]) == (400, False), body
             await c.nothing()
     run(go())
+
+
+# GET /api/schedules (the map page's read; extras.Schedules)
+
+class ListCtx:
+    """get_properties 8.2 answers `item` (or a reply without 8.2 when item is None); every other call fails."""
+
+    def __init__(self, item):
+        self.item, self.calls = item, []
+
+    async def call(self, method, params, key=None, period=1.0):
+        self.calls.append((method, params))
+        assert method == "get_properties", "the list never writes"
+        return [self.item] if self.item is not None else []
+
+
+def _list(ctx, map_id=lambda: 7):
+    prov = extras.Schedules(map_id)
+    handler, cls = prov.routes[("GET", "/api/schedules")]
+    assert cls == "ha" and set(prov.routes) == {("GET", "/api/schedules")}
+    return run(handler(ctx, None, None))
+
+
+def test_schedule_list_reads_8_2_fresh_and_decodes(caplog):
+    caplog.set_level(logging.DEBUG)
+    ctx = ListCtx({"siid": 8, "piid": 2, "code": 0, "value": f"{V1[0]}; {ZONES};junk"})
+    status, body, _ = _list(ctx)
+    assert status == 200 and body["ok"] is True and (body["max"], body["map_id"]) == (10, 7)
+    assert [d["type"] for d in body["schedules"]] == ["whole-house", "zones", "unknown"]
+    assert body["schedules"][0] == decode(V1[0])
+    assert ctx.calls == [("get_properties", [{"siid": 8, "piid": 2}])]
+    for fragment in ("297795617", "D:[[", "junk"):
+        assert fragment not in caplog.text, fragment
+
+
+def test_schedule_list_empty_and_no_map():
+    status, body, _ = _list(ListCtx({"siid": 8, "piid": 2, "code": 0, "value": ""}), map_id=lambda: None)
+    assert status == 200 and body["schedules"] == [] and body["map_id"] is None
+
+
+@pytest.mark.parametrize("item", [None, {"siid": 8, "piid": 2, "code": -1}, {"siid": 8, "piid": 2, "code": 0, "value": 5},
+                                  {"siid": 8, "piid": 3, "code": 0, "value": ""}])
+def test_schedule_list_unreadable_is_409(item):
+    status, body, _ = _list(ListCtx(item))
+    assert status == 409 and body == {"ok": False, "error": "schedule list unreadable"}
+
+
+def test_schedule_list_route_registers_beside_the_extras_prefix():
+    from types import SimpleNamespace
+    routes = web._provider_routes(SimpleNamespace(providers=[extras.Schedules()]))
+    assert routes == {"/api/schedules": {"GET": (routes["/api/schedules"]["GET"][0], "ha")}}

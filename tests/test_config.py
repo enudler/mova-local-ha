@@ -10,7 +10,8 @@ REQUIRED = {"advertise_host": "203.0.113.10", "tls_cert_file": "/ssl/placeholder
             "tls_key_file": "/ssl/placeholder/key.pem"}  # PHASE2 D1: optional now, kept as the usual set
 OPTIONAL_STRINGS = ["device_id", "device_uid", "mac", "device_ip", "mqtt_host", "mqtt_username",
                     "mqtt_password", "camera_pin", "rt_url", "tx_product_key", "tx_device_name",
-                    "tx_device_secret", "advertise_host", "tls_cert_file", "tls_key_file", "hub_passthrough"]
+                    "tx_device_secret", "advertise_host", "tls_cert_file", "tls_key_file", "hub_passthrough",
+                    "api_tls_cert_file", "api_tls_key_file"]
 
 
 def write(tmp_path, options):
@@ -35,6 +36,7 @@ def test_defaults_with_only_required(tmp_path):
     assert cfg.discovery_set == "all"
     assert cfg.synthetic_iframe is False
     assert cfg.select_saved_map_before_room_clean is False
+    assert cfg.map_clean is False
     assert cfg.obstacle_photos is True
     assert cfg.log_level == "info"
     assert cfg.device_id == ""
@@ -57,6 +59,14 @@ def test_d1_first_start_without_options(tmp_path):
     """PHASE2 D1: advertise_host and the TLS files are optional; empty means setup mode (slice W)."""
     cfg = load(write(tmp_path, {}))
     assert (cfg.advertise_host, cfg.tls_cert_file, cfg.tls_key_file) == ("", "", "")
+
+
+@pytest.mark.parametrize("one", ["api_tls_cert_file", "api_tls_key_file"])
+def test_api_tls_pair_is_both_or_neither(tmp_path, one):
+    with pytest.raises(ConfigError, match="api_tls_cert_file, api_tls_key_file: set both or neither"):
+        load(write(tmp_path, {**REQUIRED, one: "/ssl/api.pem"}))
+    cfg = load(write(tmp_path, {**REQUIRED, "api_tls_cert_file": "/ssl/api.pem", "api_tls_key_file": "/ssl/api.key"}))
+    assert (cfg.api_tls_cert_file, cfg.api_tls_key_file) == ("/ssl/api.pem", "/ssl/api.key")
 
 
 def test_phase2_options_defaults(tmp_path):
@@ -140,6 +150,14 @@ def test_r6_secrets_not_in_repr_or_errors(tmp_path):
 def test_r11_null_optional_reads_as_empty(tmp_path):
     cfg = load(write(tmp_path, {**REQUIRED, "mqtt_host": None, "camera_pin": None}))
     assert cfg.mqtt_host == "" and cfg.camera_pin == ""
+
+
+def test_live_max_minutes_is_off_by_default_and_at_most_a_day(tmp_path):
+    assert load(write(tmp_path, REQUIRED)).live_max_minutes == 0
+    assert load(write(tmp_path, {**REQUIRED, "live_max_minutes": 1440})).live_max_minutes == 1440
+    for bad in (-1, 1441, 1.5, "30", True, None):
+        with pytest.raises(ConfigError, match="live_max_minutes"):
+            load(write(tmp_path, {**REQUIRED, "live_max_minutes": bad}))
 
 
 def test_unknown_keys_ignored(tmp_path):
