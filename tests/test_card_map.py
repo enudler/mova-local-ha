@@ -128,3 +128,43 @@ console.log(JSON.stringify(res));
         assert row["hitOutside"] is False
         assert row["clampedLow"] == [-2000, -5000, 0, -3000]
         assert row["clampedHigh"] == [7000, 6000, 10000, 8000]
+
+
+def test_furniture_renderer_handles_all_custom_types(tmp_path):
+    """furniture() draws dining table (6), coffee tables (25/8), nightstand (7), kitchen/island, and desk cleanly."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    helpers = _slice("function rng(seed)", "\nfunction blurred(")
+    furn = _slice("function furniture(c, f, X, Y, K, D, noisePat) {", "\n// the station and")
+    script = tmp_path / "furn.js"
+    script.write_text(
+        helpers + "\n" + furn + "\n"
+        "const ops = [];\n"
+        "const grad = { addColorStop() {} };\n"
+        "const ctx = {\n"
+        "  save() {}, restore() {}, translate() {}, rotate() {}, clip() {},\n"
+        "  beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arcTo() {}, arc() {}, ellipse() {},\n"
+        "  quadraticCurveTo() {}, fill() { ops.push('fill'); }, stroke() { ops.push('stroke'); },\n"
+        "  fillRect() { ops.push('fillRect'); },\n"
+        "  createLinearGradient() { return grad; }, createRadialGradient() { return grad; },\n"
+        "};\n"
+        "const X = (x) => x * 0.05, Y = (y) => -y * 0.05;\n"
+        "const items = [\n"
+        "  { type: 6, x0: 500, x1: 1550, y0: 4750, y1: 6950, angle: 90 },\n"
+        "  { type: 25, x0: 4175, x1: 5125, y0: 4975, y1: 5925, angle: 0 },\n"
+        "  { type: 8, x0: 4175, x1: 5125, y0: 4975, y1: 5925, angle: 0 },\n"
+        "  { type: 7, x0: 3425, x1: 3875, y0: -3325, y1: -2875, angle: 90 },\n"
+        "  { type: 'kitchen', x0: -2550, x1: -1900, y0: 3750, y1: 7950, angle: 90 },\n"
+        "  { type: 'kitchen_island', x0: -1550, x1: -650, y0: 4600, y1: 7250, angle: 90 },\n"
+        "  { type: 'desk', x0: 9700, x1: 10500, y0: -900, y1: 900, angle: 270 },\n"
+        "];\n"
+        "const counts = items.map((f) => { const n = ops.length; furniture(ctx, f, X, Y, 0.05, 1, {}); return ops.length - n; });\n"
+        "console.log(JSON.stringify(counts));\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    counts = json.loads(done.stdout)
+    # Every custom type emits multiple draw calls (strictly above the 1-call plain-box fallback)
+    assert all(c >= 2 for c in counts), counts

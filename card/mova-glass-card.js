@@ -997,6 +997,69 @@ function furniture(c, f, X, Y, K, D, noisePat) {
       shadow(2, .5, 1, .4); c.beginPath(); c.arc(tx, ty, tr, 0, 7); g = c.createRadialGradient(tx - tr * .4, ty - tr * .4, 0, tx, ty, tr); g.addColorStop(0, "#fff"); g.addColorStop(1, "#6b737b"); c.fillStyle = g; c.fill(); noshadow();
       c.strokeStyle = "#868e95"; c.lineWidth = Math.max(1.1 * D, L * .012);[-1, 1].forEach((sd) => { c.beginPath(); c.moveTo(tx + sd * tr * 1.6, ty); c.lineTo(tx + sd * tr * 2.8, ty); c.stroke(); });
     });
+  } else if (t == 6) {
+    // dining table and chairs: tucked chairs along both long sides + warm oak tabletop
+    const cw = Math.min(L * .22, Dp * .34), ch = Dp * .22, pad = L * .09, n = L / Math.max(1, Dp) >= 1.5 ? 3 : 2, span = (L - 2 * pad) / n;
+    for (let i = 0; i < n; i++) {
+      const cx2 = x + pad + (i + .5) * span - cw / 2;
+      [-1, 1].forEach((side) => {
+        const cy2 = side < 0 ? y - ch * .35 : y + Dp - ch * .65;
+        shadow(4, 1, 2, .28); rr(c, cx2, cy2, cw, ch, ch * .32); c.fillStyle = "#b7afa2"; c.fill(); noshadow();
+        rr(c, cx2 + cw * .08, side < 0 ? cy2 : cy2 + ch * .68, cw * .84, ch * .32, ch * .2); c.fillStyle = "#8d8376"; c.fill();
+      });
+    }
+    const tx = x, ty = y + Dp * .1, tw = L, th = Dp * .8;
+    shadow(14, 4, 7, .36); rr(c, tx, ty, tw, th, 4 * D);
+    const g = c.createLinearGradient(tx, ty, tx + tw, ty + th); g.addColorStop(0, "#b88d62"); g.addColorStop(.5, "#a3764b"); g.addColorStop(1, "#875d37");
+    c.fillStyle = g; c.fill(); noshadow();
+    c.save(); rr(c, tx, ty, tw, th, 4 * D); c.clip();
+    const R = rng(606);
+    for (let i = 0; i < 12; i++) { c.strokeStyle = `rgba(${R() < .5 ? "65,40,18" : "220,180,130"},${.12 + R() * .16})`; c.lineWidth = (.4 + R() * .7) * D; const yy = ty + R() * th; c.beginPath(); c.moveTo(tx, yy); c.lineTo(tx + tw, yy + (R() - .5) * 3 * D); c.stroke(); }
+    c.strokeStyle = "rgba(255,240,220,.32)"; c.lineWidth = .9 * D; rr(c, tx + .5 * D, ty + .5 * D, tw - 1 * D, th - 1 * D, 3.5 * D); c.stroke();
+    c.restore();
+  } else if (t == 25 || t == 8) {
+    // coffee table (square or round) with minimalist tray accent
+    shadow(10, 3, 5, .34);
+    const round = t == 8;
+    const drawShape = () => { if (round) { c.beginPath(); c.ellipse(0, 0, L / 2, Dp / 2, 0, 0, 7); } else { rr(c, x, y, L, Dp, Math.min(L, Dp) * .16); } };
+    drawShape(); const g = c.createLinearGradient(x, y, x + L, y + Dp); g.addColorStop(0, "#d8cbb8"); g.addColorStop(1, "#b4a38c"); c.fillStyle = g; c.fill(); noshadow();
+    drawShape(); c.strokeStyle = "rgba(255,250,240,.5)"; c.lineWidth = .9 * D; c.stroke();
+    rr(c, -L * .22, -Dp * .18, L * .36, Dp * .34, 2 * D); c.fillStyle = "rgba(92,70,50,.22)"; c.fill();
+    c.beginPath(); c.arc(L * .16, Dp * .12, Math.min(L, Dp) * .11, 0, 7); c.fillStyle = "rgba(250,248,244,.85)"; c.fill();
+  } else if (t == 7) {
+    // nightstand with small lamp
+    shadow(8, 2, 4, .34); rr(c, x, y, L, Dp, 2.5 * D);
+    const g = c.createLinearGradient(x, y, x + L, y + Dp); g.addColorStop(0, "#8f6848"); g.addColorStop(1, "#6c4c33"); c.fillStyle = g; c.fill(); noshadow();
+    const lr = Math.min(L, Dp) * .28;
+    shadow(3, 1, 1.5, .3); c.beginPath(); c.arc(0, 0, lr, 0, 7); const gl = c.createRadialGradient(-lr * .3, -lr * .3, 0, 0, 0, lr); gl.addColorStop(0, "#fffdf6"); gl.addColorStop(1, "#dcd3c1"); c.fillStyle = gl; c.fill(); noshadow();
+  } else if (t == "kitchen" || t == "kitchen_island") {
+    // sleek quartz kitchen counter / island with cooktop (kitchen) or undermount sink (kitchen_island)
+    shadow(12, 3, 6, .34); rr(c, x, y, L, Dp, 2.5 * D);
+    const g = c.createLinearGradient(x, y, x + L, y + Dp); g.addColorStop(0, "#f5f3ee"); g.addColorStop(.55, "#e7e3da"); g.addColorStop(1, "#d7d2c8");
+    c.fillStyle = g; c.fill(); noshadow();
+    rr(c, x, y, L, Dp, 2.5 * D); c.strokeStyle = "rgba(90,82,72,.4)"; c.lineWidth = .8 * D; c.stroke();
+    c.fillStyle = "rgba(255,255,255,.85)"; c.fillRect(x + 1 * D, y + 1 * D, L - 2 * D, .9 * D);
+    if (t == "kitchen") {
+      // induction cooktop in center
+      const cw = Math.min(L * .24, Dp * 1.15), ch = Dp * .62;
+      rr(c, -cw / 2, -ch / 2, cw, ch, 2 * D); c.fillStyle = "#1c1d20"; c.fill();
+      c.strokeStyle = "rgba(255,255,255,.22)"; c.lineWidth = .7 * D;
+      [[-.26, -.22], [.26, -.22], [-.26, .22], [.26, .22]].forEach(([ox, oy]) => { c.beginPath(); c.arc(ox * cw, oy * ch, Math.min(cw, ch) * .16, 0, 7); c.stroke(); });
+    } else {
+      // brushed-steel sink basin + faucet on island
+      const sw2 = Math.min(L * .26, Dp * .95), sh2 = Dp * .56;
+      rr(c, -sw2 / 2, -sh2 / 2, sw2, sh2, 2.5 * D);
+      const sg = c.createLinearGradient(-sw2 / 2, -sh2 / 2, sw2 / 2, sh2 / 2); sg.addColorStop(0, "#adb4ba"); sg.addColorStop(.5, "#d8dde1"); sg.addColorStop(1, "#9aa1a8");
+      c.fillStyle = sg; c.fill(); c.strokeStyle = "rgba(70,76,82,.55)"; c.lineWidth = .7 * D; c.stroke();
+      c.beginPath(); c.arc(0, 0, Math.min(sw2, sh2) * .1, 0, 7); c.fillStyle = "#5c646c"; c.fill();
+      c.strokeStyle = "#7b838b"; c.lineWidth = Math.max(1.4 * D, Dp * .04); c.lineCap = "round"; c.beginPath(); c.moveTo(0, -sh2 * .68); c.lineTo(0, -sh2 * .18); c.stroke();
+    }
+  } else if (t == "desk") {
+    shadow(10, 3, 5, .34); rr(c, x, y, L, Dp, 2.5 * D);
+    const g = c.createLinearGradient(x, y, x + L, y + Dp); g.addColorStop(0, "#a9825c"); g.addColorStop(1, "#825d3b"); c.fillStyle = g; c.fill(); noshadow();
+    const mw = L * .42, mh = Math.max(Dp * .12, 1.8 * D);
+    c.fillStyle = "#1a1b1e"; rr(c, -mw / 2, y + Dp * .16, mw, mh, 1 * D); c.fill();
+    c.fillStyle = "#cfd2d6"; rr(c, -mw * .28, y + Dp * .46, mw * .56, Dp * .22, 1 * D); c.fill();
   } else {
     shadow(6, 2, 3, .3); rr(c, x, y, L, Dp, 3 * D); c.fillStyle = "#cfc8bc"; c.fill(); noshadow(); // furniture type the card has no drawing for
   }
@@ -1050,7 +1113,26 @@ function drawHouse(c, M, T, K, D, robotIn, drawn) {
     c.globalCompositeOperation = "soft-light"; c.globalAlpha = .28; c.fillStyle = noisePat; c.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
     c.restore();
   });
-  set(); M.furniture.forEach((f) => { furniture(c, f, X, Y, K, D, noisePat); if (drawn) drawn.push({ room: f.room, type: f.type, name: f.name }); });
+  set();
+  // warm woven area rugs drawn under furniture for every carpet box on the plan
+  (M.rugs || []).forEach((q) => {
+    const rx0 = Math.min(X(q[0]), X(q[2])), ry0 = Math.min(Y(q[1]), Y(q[3])), rw = Math.abs(X(q[2]) - X(q[0])), rh = Math.abs(Y(q[3]) - Y(q[1]));
+    if (rw < 4 || rh < 4) return;
+    c.save();
+    c.shadowColor = "rgba(40,30,20,.22)"; c.shadowBlur = 8 * D; c.shadowOffsetX = 1.5 * D; c.shadowOffsetY = 2.5 * D;
+    rr(c, rx0, ry0, rw, rh, 3 * D);
+    const rg = c.createLinearGradient(rx0, ry0, rx0 + rw, ry0 + rh); rg.addColorStop(0, "#e6dfd3"); rg.addColorStop(.5, "#ddd4c5"); rg.addColorStop(1, "#cfc4b2");
+    c.fillStyle = rg; c.fill();
+    c.shadowColor = "transparent";
+    rr(c, rx0, ry0, rw, rh, 3 * D); c.clip();
+    c.globalCompositeOperation = "soft-light"; c.globalAlpha = .45; c.fillStyle = noisePat; c.fillRect(rx0, ry0, rw, rh);
+    c.globalCompositeOperation = "source-over"; c.globalAlpha = 1;
+    c.strokeStyle = "rgba(130,115,95,.28)"; c.lineWidth = Math.max(.7 * D, 18 * K);
+    const ins = Math.max(3 * D, Math.min(rw, rh) * .06);
+    rr(c, rx0 + ins, ry0 + ins, rw - 2 * ins, rh - 2 * ins, 2 * D); c.stroke();
+    c.restore();
+  });
+  M.furniture.forEach((f) => { furniture(c, f, X, Y, K, D, noisePat); if (drawn) drawn.push({ room: f.room, type: f.type, name: f.name }); });
   const wl = document.createElement("canvas"); wl.width = c.canvas.width; wl.height = c.canvas.height; const w = wl.getContext("2d"); w.setTransform(...T);
   const seen = new Set(), segs = [];
   M.rooms.forEach((r) => r.walls.forEach((s) => { const k = [Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3])].join(); if (!seen.has(k)) { seen.add(k); segs.push(s); } }));
