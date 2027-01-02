@@ -21,6 +21,10 @@ The add-on draws only the robot's saved map (upload `/9`), and the robot did not
 add-on restarts. A robot power-cycle fixed it: about a minute after boot the map arrived with all rooms.
 Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes before it found home.
 
+Take a map-vault backup (`POST /api/mapvault/backup`) right after mapping or room edits (and before add-on
+upgrades). If the robot ever mis-localizes mid-clean and overwrites its saved map with a shifted/rotated
+copy, a pinned vault archive lets you restore the good map in one step instead of remapping from scratch.
+
 ## 3. Rooms and zones without the vendor app
 
 - `vacuum.send_command` `clean_segment` `{"segments":[ids],"repeats":1}` cleans rooms.
@@ -54,7 +58,10 @@ Power-cycle it **on the dock**: after one off the dock it wandered 25 minutes be
   - station picture loaded from two files next to the card, `x50-black-docked.png` and `x50-black-away.png`
     (supply your own; the vendor's product pictures are not redistributed here);
   - clean and dirty water tanks hidden (the station is plumbed), detergent and dust bag as chips;
-  - a Go to button on the map: tap a spot, then Go here, which sends `goto`.
+  - a Go to button on the map: tap a spot, then Go here, which sends `goto`;
+  - drag-to-move for a drawn zone rectangle (`_zoneHit`, `_clampZone`);
+  - auto-rotation threshold kept at `fit(true) > fit(false) * 1.3` (guarded by `tests/test_card_map.py`) so
+    near-square floor plans stay upright instead of turning 90° on wide viewports.
 
 ## 6. Home Assistant notes
 
